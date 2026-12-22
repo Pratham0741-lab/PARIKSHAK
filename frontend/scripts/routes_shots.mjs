@@ -1,13 +1,13 @@
 // Screenshots of every route at 1440x900 (and 1280x800 for layout overflow), reporting console errors,
 // failed requests, error banners and horizontal overflow.
-//   node scripts/routes_shots.mjs [UI_URL=http://localhost:8080] [OUT=../reports/screenshots/reskin]
+//   node scripts/routes_shots.mjs [UI_URL=http://localhost:8080] [OUT=../reports/screenshots/routes]
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const UI = process.argv[2] ?? 'http://localhost:8080';
-const OUT = resolve(dirname(fileURLToPath(import.meta.url)), process.argv[3] ?? '../../reports/screenshots/reskin');
+const OUT = resolve(dirname(fileURLToPath(import.meta.url)), process.argv[3] ?? '../../reports/screenshots/routes');
 mkdirSync(OUT, { recursive: true });
 const ROUTES = [['overview', '/'], ['lot', '/lot'], ['part', '/part'], ['review', '/review'], ['trends', '/trends'], ['model', '/model'], ['judge', '/judge'], ['ingest', '/ingest'], ['reports', '/reports']];
 
