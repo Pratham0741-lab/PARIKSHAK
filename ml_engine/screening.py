@@ -206,8 +206,11 @@ class ScreeningModel:
         scored = scored.merge(safety_slopes(scored, tb), on="component_id", how="left")
         for p in PARAMETERS:
             qp = self.conformal_["q"][p]
-            scored[f"pi_lo_{SHORT[p]}_168h"] = (scored[f"q_lo_{SHORT[p]}_168h"] - qp).round(4)
-            scored[f"pi_hi_{SHORT[p]}_168h"] = (scored[f"q_hi_{SHORT[p]}_168h"] + qp).round(4)
+            # The point forecast and the quantiles are separate models, so the point can fall just outside the
+            # calibrated range. The range is then widened to include it: this can only raise its coverage.
+            point = scored[PRED_COLUMN[p]]
+            scored[f"pi_lo_{SHORT[p]}_168h"] = np.minimum(scored[f"q_lo_{SHORT[p]}_168h"] - qp, point).round(4)
+            scored[f"pi_hi_{SHORT[p]}_168h"] = np.maximum(scored[f"q_hi_{SHORT[p]}_168h"] + qp, point).round(4)
         scored["module_a_flag"] = scored["module_a_score"] >= ta
         scored["module_b_flag"] = (scored["module_b_score"] >= tb) | scored["predicted_limit_breach"]
         scored["threshold_a"] = ta
@@ -265,7 +268,7 @@ def prediction_details(row) -> Dict[str, Any]:
     module_a = {
         "score": _num(row["module_a_score"]),
         "threshold": _num(row["threshold_a"]),
-        "decision_statistic": "sum over parameters of max(0, robust z vs own lot)",
+        "decision_statistic": "sum over parameters of max(0, level z) + max(0, 24h growth z), each vs the own lot",
         "per_parameter": {
             p: {
                 "robust_z": _num(row[f"robust_z_{p}"]),
@@ -273,6 +276,9 @@ def prediction_details(row) -> Dict[str, Any]:
                 "value_0_24h_mean": _num(row[f"a_value_{p}"]),
                 "lot_median": _num(row[f"a_lot_median_{p}"]),
                 "lot_mad": _num(row[f"a_lot_mad_{p}"]),
+                "growth": _num(row[f"a_growth_{p}"]),
+                "lot_median_growth": _num(row[f"a_lot_growth_{p}"]),
+                "growth_z": _num(row[f"a_growth_z_{p}"]),
             }
             for p in PARAMETERS
         },

@@ -143,7 +143,7 @@ def run_pipeline(
     cost = cost or CostConfig.from_settings()
 
     def factory():
-        return ScreeningModel(cost=cost, random_state=seed)
+        return ScreeningModel(cost=cost, random_state=seed, threshold_strategy=settings.THRESHOLD_STRATEGY)
 
     with SessionLocal() as session:
         df = fetch_screening_data(session)

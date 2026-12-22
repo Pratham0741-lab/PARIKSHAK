@@ -61,16 +61,15 @@ def cross_fit_predict(
     n_splits: int = 5,
     seed: int = 42,
     folds: List[LotFold] | None = None,
+    n_jobs: int = 1,
 ) -> CrossFitResult:
+    """n_jobs > 1 fits the folds in separate processes. Every fit is seeded and single-threaded, so the result is the same."""
     df = df.copy()
     df["lot_id"] = df["lot_id"].astype(str)
     df["component_id"] = df["component_id"].astype(str)
     folds = folds or lot_group_kfold(df["lot_id"].unique(), n_splits=n_splits, seed=seed)
 
-    preds: List[pd.DataFrame] = []
-    records: List[FoldRecord] = []
-    models: Dict[int, object] = {}
-    for f in folds:
+    def run_fold(f: LotFold):
         train_df = df[df["lot_id"].isin(f.train_lots)]
         test_df = df[df["lot_id"].isin(f.test_lots)]
         rec = FoldRecord(
@@ -94,11 +93,18 @@ def cross_fit_predict(
             out[f"baseline_{p}_168h"] = out["component_id"].map(baseline[f"{p}_168"].rename(index=str))
         out["cv_fold"] = f.fold
         rec.predicted_component_ids = frozenset(out["component_id"])
-        records.append(rec)
-        models[f.fold] = model
-        preds.append(out)
+        return rec, model, out
 
-    predictions = pd.concat(preds, ignore_index=True).sort_values("component_id").reset_index(drop=True)
+    if n_jobs == 1:
+        done = [run_fold(f) for f in folds]
+    else:
+        from joblib import Parallel, delayed
+
+        done = Parallel(n_jobs=n_jobs)(delayed(run_fold)(f) for f in folds)
+    records = [rec for rec, _, _ in done]
+    models = {rec.fold: model for rec, model, _ in done}
+
+    predictions = pd.concat([out for _, _, out in done], ignore_index=True).sort_values("component_id").reset_index(drop=True)
     for c in TRUTH_COLUMNS:
         if c in predictions.columns:
             raise AssertionError(f"ground-truth column '{c}' leaked into predictions")

@@ -13,7 +13,10 @@ from pydantic import BaseModel, Field
 class ModuleAContribution(BaseModel):
     parameter: str
     robust_z: Optional[float] = Field(None, description="Part vs own-lot median, in lot-MAD units (mean of 0h/24h)")
-    contribution: Optional[float] = Field(None, description="max(0, robust_z): additive share of the Module A score")
+    contribution: Optional[float] = Field(None, description="max(0, robust_z) + max(0, growth_z): additive share of the Module A score")
+    growth: Optional[float] = Field(None, description="Relative change of the reading from 0h to 24h (0.05 = +5 %)")
+    lot_median_growth: Optional[float] = None
+    growth_z: Optional[float] = Field(None, description="Growth vs own-lot median growth, in lot-MAD units")
     value_0_24h_mean: Optional[float] = None
     lot_median: Optional[float] = None
     lot_mad: Optional[float] = None

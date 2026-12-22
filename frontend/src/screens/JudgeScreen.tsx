@@ -182,7 +182,7 @@ export const JudgeScreen: React.FC = () => {
               <div className="rise mt-4 rounded-md border border-line bg-surface p-5" data-testid="judge-explanation">
                 <div className="heading">{open.Part_ID}</div>
                 <p className="mt-1">{open.Reason}</p>
-                <p className="mt-3 text-sm text-muted">Against its lot: score {fmt(ex.module_a.score, 3)}, threshold {fmt(ex.module_a.threshold, 3)}, mostly {ex.module_a.top_parameter} ({fmt(ex.module_a.value_0_24h_mean, 4)}, lot median {fmt(ex.module_a.lot_median, 4)}, robust z {fmt(ex.module_a.robust_z)}).</p>
+                <p className="mt-3 text-sm text-muted">Against its lot: score {fmt(ex.module_a.score, 3)}, threshold {fmt(ex.module_a.threshold, 3)}, mostly {ex.module_a.top_parameter} ({fmt(ex.module_a.value_0_24h_mean, 4)}, lot median {fmt(ex.module_a.lot_median, 4)}, robust z {fmt(ex.module_a.robust_z)}).{ex.module_a.growth != null && ex.module_a.lot_median_growth != null && ` It changed by ${(100 * ex.module_a.growth).toFixed(1)}% in 24 h, its lot by ${(100 * ex.module_a.lot_median_growth).toFixed(1)}%.`}</p>
                 <p className="text-sm text-muted">Drift: score {fmt(ex.module_b.score, 3)}, threshold {fmt(ex.module_b.k, 3)}, mostly {ex.module_b.top_parameter} (rate {fmt(ex.module_b.predicted_rate, 5)}, safe slope {fmt(ex.module_b.safety_slope, 5)}).</p>
                 <p className="text-sm text-muted">Limit: {ex.static_limit.observed_breach ? 'already crossed' : ex.static_limit.forecast_breach ? 'forecast to be crossed' : 'not crossed, now or in the forecast'}.</p>
               </div>

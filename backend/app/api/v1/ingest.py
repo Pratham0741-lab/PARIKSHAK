@@ -11,14 +11,15 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from backend.app.core.auth import require_inspector
 from backend.app.core.database import SessionLocal
-from backend.app.models import BurnInReading, Component, Lot, LotStatus
+from backend.app.models import BurnInReading, Component, InspectorAccount, Lot, LotStatus
 from backend.app.services.ingest import PARAMETERS, IngestResult, parse_csv
 from backend.app.services.screening_service import audit, model_for_parameters, screen_lot
 from data_engine.tabular import TO_CANONICAL
@@ -199,7 +200,9 @@ def _store_lot(session: Session, req: IngestRequest, parsed: IngestResult, lot_n
 
 @router.post("", response_model=IngestResponse, status_code=status.HTTP_201_CREATED,
              summary="Validate, store and screen the lot(s) of a CSV")
-async def ingest_csv(req: IngestRequest) -> IngestResponse:
+async def ingest_csv(req: IngestRequest, inspector: Optional[InspectorAccount] = Depends(require_inspector)) -> IngestResponse:
+    if inspector:
+        req = req.model_copy(update={"actor": inspector.badge_id})
     try:
         return await run_in_threadpool(_ingest_sync, req)
     except FileNotFoundError as exc:
@@ -221,6 +224,7 @@ async def ingest_stream(
     units_confirmed: bool = Query(False),
     validate_only: bool = Query(False),
     actor: str = Query("QA Inspector", max_length=64),
+    inspector: Optional[InspectorAccount] = Depends(require_inspector),
 ) -> Any:
     import io
     import tempfile
@@ -235,7 +239,7 @@ async def ingest_stream(
     if validate_only:
         return IngestResponse(lot_id=None, lot_number=None, validation=parsed.summary())
     req = IngestRequest(csv="(streamed)", filename=filename, lot_number=lot_number, test_parameter=test_parameter,
-                        units_confirmed=units_confirmed, actor=actor)
+                        units_confirmed=units_confirmed, actor=inspector.badge_id if inspector else actor)
     try:
         return await run_in_threadpool(_ingest_sync, req, parsed)
     except FileNotFoundError as exc:

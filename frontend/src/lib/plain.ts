@@ -13,9 +13,14 @@ export function versus(value: number, median: number): string {
   return p === 0 ? 'level with' : `${Math.abs(p)}% ${p > 0 ? 'above' : 'below'}`;
 }
 
+const change = (x: number) => `${x < 0 ? '−' : '+'}${Math.abs(100 * x).toFixed(1)}%`;
+
 export function outlierReason(e: Explanation | null | undefined): string | null {
   if (!e?.moduleA.flag) return null;
   const c = e.moduleA.contributions.find(x => x.parameter === e.moduleA.topContributor);
+  if (c?.growth != null && c.lotGrowth != null && (c.growthZ ?? 0) > Math.max(0, c.robustZ ?? 0)) {
+    return `${cap(PARAM_WORD[c.parameter])} moved ${change(c.growth)} in 24 hours. Its lot moved ${change(c.lotGrowth)}.`;
+  }
   if (c?.value == null || !c.lotMedian) return 'It does not match its lot.';
   return `${cap(PARAM_WORD[c.parameter])} is ${versus(c.value, c.lotMedian)} the lot's median.`;
 }

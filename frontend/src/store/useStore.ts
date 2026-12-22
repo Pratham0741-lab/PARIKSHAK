@@ -4,7 +4,8 @@
  */
 
 import { create } from 'zustand';
-import { Costs, createApi, initialMode, ParikshakApi, persistMode } from '../data/api';
+import { ApiError, Costs, createApi, initialMode, ParikshakApi, persistMode } from '../data/api';
+import { AuthState, OPEN, getAuthState, signIn, signOut } from '../data/auth';
 import { DEFAULT_OFFLINE_SETTINGS, OfflineDemoApi, OfflineDemoSettings } from '../data/offlineDemo';
 import {
   ApiMode, AuditEvent, BenchmarkMetrics, CostCurve, Explanation, IngestOptions, IngestResult, Lot, Part, PartStatus, Prediction,
@@ -43,6 +44,8 @@ interface ParikshakStore {
   metrics: BenchmarkMetrics | null;
   costCurves: { A: CostCurve | null; B: CostCurve | null };
   inspector: string;
+  /** Is sign-in required by the server, and who is signed in. */
+  auth: AuthState;
   offlineSettings: OfflineDemoSettings;
   isLoading: boolean;
   error: string | null;
@@ -68,6 +71,9 @@ interface ParikshakStore {
   setMode: (mode: ApiMode) => Promise<void>;
   updateOfflineSettings: (s: Partial<OfflineDemoSettings>) => Promise<void>;
   setInspector: (name: string) => void;
+  refreshAuth: () => Promise<void>;
+  signIn: (badge: string, pin: string) => Promise<void>;
+  signOut: () => Promise<void>;
   ingestCsv: (csv: string, lotNumber?: string, opts?: IngestOptions) => Promise<IngestResult>;
   setShortcutModalOpen: (open: boolean) => void;
   setDevModalOpen: (open: boolean) => void;
@@ -92,6 +98,7 @@ export const useStore = create<ParikshakStore>((set, get) => {
     metrics: null,
     costCurves: { A: null, B: null },
     inspector: initialInspector(),
+    auth: OPEN,
     offlineSettings: DEFAULT_OFFLINE_SETTINGS,
     isLoading: true,
     error: null,
@@ -102,6 +109,7 @@ export const useStore = create<ParikshakStore>((set, get) => {
     fetchInitialData: async () => {
       set({ isLoading: true, error: null });
       const { api } = get();
+      await get().refreshAuth();
       try {
         const [config, lots] = await Promise.all([api.getConfig(), api.getLots()]);
         set({ config, lots });
@@ -160,12 +168,19 @@ export const useStore = create<ParikshakStore>((set, get) => {
     closeDecisionDialog: () => set({ decisionDialog: { ...get().decisionDialog, open: false } }),
 
     submitDecision: async (status, comment, partIds) => {
-      const { api, activeLot, inspector } = get();
+      const { api, activeLot, auth } = get();
       if (!activeLot) return;
+      const inspector = auth.inspector?.badge_id ?? get().inspector;
       if (comment.trim().length < MIN_COMMENT_LENGTH) throw new Error(`A comment of at least ${MIN_COMMENT_LENGTH} characters is required.`);
-      if (inspector.trim().length < 2) throw new Error('Set your inspector ID (top bar) before recording a decision.');
-      for (const id of partIds) {
-        await api.submitDecision({ partId: id, lotId: activeLot.id, newStatus: status, comment: comment.trim(), inspector: inspector.trim() });
+      if (auth.required && !auth.inspector) throw new Error('Sign in before recording a decision.');
+      if (inspector.trim().length < 2) throw new Error('Enter your inspector ID before recording a decision.');
+      try {
+        for (const id of partIds) {
+          await api.submitDecision({ partId: id, lotId: activeLot.id, newStatus: status, comment: comment.trim(), inspector: inspector.trim() });
+        }
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) await get().refreshAuth(); // the session ended: show the sign-in form
+        throw e;
       }
       set({ decisionDialog: { ...get().decisionDialog, open: false }, selectedPartIds: new Set() });
       await get().setActiveLot(activeLot.id); // re-read statuses and the audit log from the source of truth
@@ -217,6 +232,20 @@ export const useStore = create<ParikshakStore>((set, get) => {
         /* ignore */
       }
       set({ inspector: name });
+    },
+
+    refreshAuth: async () => {
+      if (get().mode === 'offline') return set({ auth: OPEN });
+      try {
+        set({ auth: await getAuthState() });
+      } catch {
+        /* the data request that follows reports a missing backend */
+      }
+    },
+    signIn: async (badge, pin) => set({ auth: await signIn(badge, pin) }),
+    signOut: async () => {
+      await signOut().catch(() => undefined);
+      await get().refreshAuth();
     },
 
     ingestCsv: async (csv: string, lotNumber?: string, opts?: IngestOptions) => {

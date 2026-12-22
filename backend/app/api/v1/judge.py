@@ -15,11 +15,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from backend.app.core.auth import require_inspector
 from backend.app.core.config import settings
 from backend.app.services.screening_service import artifact_path
 from data_engine.tabular import TableError, read_table
@@ -121,7 +122,7 @@ def _run_training(job_id: str, text: str, filename: str, static_limit: Optional[
     job["finished_at"] = datetime.now(UTC).isoformat()
 
 
-@router.post("/train", status_code=status.HTTP_202_ACCEPTED,
+@router.post("/train", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(require_inspector)],
              summary="Train on an uploaded file with 168h readings (labels optional); runs in the background")
 async def train(req: FileRequest) -> Dict[str, Any]:
     table = await run_in_threadpool(_parse, req.csv)

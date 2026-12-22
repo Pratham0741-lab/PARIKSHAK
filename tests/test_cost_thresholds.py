@@ -132,6 +132,7 @@ def test_module_a_decision_statistic_matches_dev_study():
 
     study = json.loads((Path(__file__).resolve().parent.parent / "reports" / "module_a_dev_study.json").read_text())
     assert settings.SYNTHETIC_RANDOM_SEED not in study["dev_seeds"]
+    # The simpler legacy generator ranks the level-only score first; the statistic in use is the physics one's choice.
     assert study["selected"] == "sum_positive_z"
     best = max(study["mean_auc"], key=lambda k: study["mean_auc"][k]["auc_all"])
     assert best == study["selected"]
@@ -144,4 +145,47 @@ def test_module_a_statistic_also_wins_on_physics_development_data():
 
     study = json.loads((Path(__file__).resolve().parent.parent / "reports" / "module_a_dev_study_physics.json").read_text())
     assert study["generator"] == "physics" and settings.SYNTHETIC_RANDOM_SEED not in study["dev_seeds"]
-    assert study["selected"] == "sum_positive_z" == max(study["mean_auc"], key=lambda k: study["mean_auc"][k]["auc_all"])
+    assert study["selected"] == "sum_positive_z_and_growth_z" == max(
+        study["mean_auc"], key=lambda k: study["mean_auc"][k]["auc_all"])
+    # and it lowers the whole model's out-of-fold cost on every development AND every fresh dataset
+    check = study["cost_check"]
+    assert settings.SYNTHETIC_RANDOM_SEED not in check["seeds"]["development"] + check["seeds"]["fresh"]
+    cost = {(r["seed"], r["score"]): r["weighted_cost"] for r in check["per_seed"]}
+    seeds = {s for s, _ in cost}
+    assert len(seeds) == 9
+    wins = [s for s in seeds if cost[s, "level_and_growth"] < cost[s, "level"]]
+    assert set(wins) >= set(check["seeds"]["fresh"]) and len(wins) >= 8
+
+
+def test_module_a_score_counts_level_and_growth_against_the_own_lot():
+    from ml_engine.module_a_outlier import LotOutlierDetector
+
+    df = BurnInSyntheticGenerator(num_lots=3, components_per_lot=40, random_seed=5).generate_dataset()
+    part = df["component_id"].iloc[0]
+    df.loc[df["component_id"] == part, "leakage_current_ua"] = df.loc[
+        (df["component_id"] == part) & (df["interval_hours"] == 0), "leakage_current_ua"].iloc[0]
+    det = LotOutlierDetector().fit(df)
+    before = det.predict(df).set_index("component_id")
+    p = "leakage_current_ua"
+    total = sum(np.maximum(0, before[f"robust_z_{q}"]) + np.maximum(0, before[f"a_growth_z_{q}"]) for q in det.params_)
+    np.testing.assert_allclose(before["module_a_score"], total, atol=1e-2)
+
+    # The same level reached by growing 30 % in 24 h (0h lower, 24h higher, same mean) scores higher.
+    grown = df.copy()
+    at = lambda t: (grown["component_id"] == part) & (grown["interval_hours"] == t)  # noqa: E731
+    mean = df.loc[at(0), p].iloc[0]
+    grown.loc[at(0), p], grown.loc[at(24), p] = mean * 2 / 2.3, mean * 2.6 / 2.3
+    after = det.predict(grown).set_index("component_id")
+    assert after.loc[part, "module_a_score"] > before.loc[part, "module_a_score"] + 3
+    assert after.loc[part, f"a_growth_{p}"] == pytest.approx(0.3, abs=1e-4)
+
+
+def test_models_saved_before_growth_keep_their_level_only_score():
+    from ml_engine.module_a_outlier import LotOutlierDetector
+
+    df = BurnInSyntheticGenerator(num_lots=3, components_per_lot=40, random_seed=5).generate_dataset()
+    det = LotOutlierDetector().fit(df)
+    del det.use_growth_  # an instance unpickled from an older bundle has no such attribute
+    out = det.predict(df)
+    level = sum(np.maximum(0, out[f"robust_z_{q}"]) for q in det.params_)
+    np.testing.assert_allclose(out["module_a_score"], level, atol=1e-2)

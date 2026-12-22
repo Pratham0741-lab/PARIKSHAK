@@ -36,6 +36,7 @@ class PartDecision(BaseModel):
     disposition: str
     original_verdict: str
     inspector_id: str
+    verified: bool
     inspector_notes: str
     reviewed_at: datetime
 
@@ -94,7 +95,7 @@ async def list_lot_parts(lot_id: uuid.UUID, db: AsyncSession = Depends(get_async
             prediction=pred,
             latest_decision=None if latest is None else PartDecision(
                 disposition=_v(latest.disposition), original_verdict=_v(latest.original_verdict),
-                inspector_id=latest.inspector_id, inspector_notes=latest.inspector_notes,
+                inspector_id=latest.inspector_id, verified=latest.verified, inspector_notes=latest.inspector_notes,
                 reviewed_at=latest.reviewed_at),
         ))
     return out

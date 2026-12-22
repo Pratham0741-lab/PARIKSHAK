@@ -8,6 +8,7 @@ import { PARAM_LABEL, PARAM_UNIT, Param, PARAMS, lotParam } from '../../data/typ
 import { KeyboardHelpModal } from './KeyboardHelpModal';
 import { DevControlModal } from './DevControlModal';
 import { DecisionDrawer } from '../ui/DecisionDrawer';
+import { InspectorField } from '../ui/InspectorField';
 import { ErrorState, LoadingState } from '../ui/primitives';
 import { sourceTag } from '../../lib/sourceTag';
 
@@ -22,7 +23,7 @@ const NAV: { to: string; label: string; also: string[] }[] = [
 
 /** Connection, inspector and settings: one quiet button, details on click. */
 const StatusMenu: React.FC = () => {
-  const { mode, config, inspector, setInspector, setDevModalOpen, setShortcutModalOpen } = useStore();
+  const { mode, config, inspector, auth, setDevModalOpen, setShortcutModalOpen } = useStore();
   const [open, setOpen] = useState(false);
   const [health, setHealth] = useState<boolean | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -50,13 +51,11 @@ const StatusMenu: React.FC = () => {
     <div className="relative" ref={box}>
       <button onClick={() => setOpen(o => !o)} aria-expanded={open} className="flex items-center gap-2 rounded-md px-2 py-2 text-base text-muted hover:text-ink" data-testid="status-menu">
         <span className={`h-2.5 w-2.5 rounded-full ${dot}`} aria-hidden />
-        <span data-testid="api-health" className="sr-only md:not-sr-only">{inspector || label}</span><ChevronDown size={15} aria-hidden />
+        <span data-testid="api-health" className="sr-only md:not-sr-only">{auth.required ? auth.inspector?.badge_id ?? 'Sign in' : inspector || label}</span><ChevronDown size={15} aria-hidden />
       </button>
       {open && (
         <div className="rise absolute right-0 top-full z-40 mt-2 w-[300px] rounded-md border border-line bg-surface p-5 shadow-[0_18px_40px_-18px_rgba(16,25,30,.35)]">
-          <label className="block font-semibold">Inspector ID
-            <input value={inspector} onChange={e => setInspector(e.target.value)} placeholder="Your badge ID" className="field mt-1.5 block w-full font-normal" />
-          </label>
+          <InspectorField />
           <p className="mt-4 text-sm text-muted">{label}. {run ? `Model trained ${new Date(run.createdAt).toLocaleString()}, run ${run.id.slice(0, 8)}.` : mode === 'offline' ? '' : 'No screening run yet.'}</p>
           <div className="mt-4 flex gap-5">
             <button className="link font-semibold" onClick={() => { setOpen(false); setDevModalOpen(true); }}>Data source</button>

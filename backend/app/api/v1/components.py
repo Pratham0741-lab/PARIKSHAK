@@ -229,6 +229,7 @@ async def get_component_profile(
             id=rev.id,
             component_id=rev.component_id,
             inspector_id=rev.inspector_id,
+            verified=rev.verified,
             original_verdict=rev.original_verdict.value if hasattr(rev.original_verdict, "value") else str(rev.original_verdict),
             disposition=rev.disposition.value if hasattr(rev.disposition, "value") else str(rev.disposition),
             inspector_notes=rev.inspector_notes,

@@ -6,6 +6,7 @@
     303
   ],
   "evaluation_seed_excluded": 42,
+  "generator": "legacy",
   "mean_auc": {
     "composite_v1": {
       "auc_LATE_DRIFT": 0.4914,
@@ -42,12 +43,26 @@
       "auc_SUBTLE_MULTIVARIATE": 0.7879,
       "auc_all": 0.807
     },
+    "sum_positive_growth_z": {
+      "auc_LATE_DRIFT": 0.468,
+      "auc_LEVEL_OUTLIER": 0.5539,
+      "auc_STEEP_DRIFT": 0.9987,
+      "auc_SUBTLE_MULTIVARIATE": 0.507,
+      "auc_all": 0.6319
+    },
     "sum_positive_z": {
       "auc_LATE_DRIFT": 0.4694,
       "auc_LEVEL_OUTLIER": 0.9569,
       "auc_STEEP_DRIFT": 0.9791,
       "auc_SUBTLE_MULTIVARIATE": 0.9132,
       "auc_all": 0.8297
+    },
+    "sum_positive_z_and_growth_z": {
+      "auc_LATE_DRIFT": 0.4593,
+      "auc_LEVEL_OUTLIER": 0.9042,
+      "auc_STEEP_DRIFT": 1.0,
+      "auc_SUBTLE_MULTIVARIATE": 0.8498,
+      "auc_all": 0.8033
     },
     "sum_z_squared": {
       "auc_LATE_DRIFT": 0.5279,

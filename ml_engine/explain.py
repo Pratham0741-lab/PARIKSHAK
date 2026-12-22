@@ -133,17 +133,21 @@ def build_explanation(pred: Dict[str, Any], readings: List[Dict[str, Any]], seri
         lines.append(
             f"Module A (lot-relative outlier): score {_fmt(pred.get('module_a_score'), 2)} "
             f"{'>=' if a_flag else '<'} learned threshold {_fmt(ta, 2) if ta is not None else 'off'}; no parameter is "
-            f"above its lot median (robust z: "
+            f"above its lot median in level or growth (robust z of the level: "
             + ", ".join(f"{r['parameter']} {r['robust_z']:+.1f}" for r in a_rows if r["robust_z"] is not None) + ")."
         )
     if a_top is not None:
+        grew = ""
+        if a_top.get("growth_z") is not None:
+            grew = (f"; grew {100 * a_top['growth']:+.1f}% in 24h vs lot median {100 * a_top['lot_median_growth']:+.1f}% "
+                    f"({a_top['growth_z']:+.1f} lot-MADs)")
         lines.append(
             f"Module A (lot-relative outlier): score {_fmt(pred.get('module_a_score'), 2)} "
             f"{'>=' if a_flag else '<'} learned threshold {_fmt(ta, 2) if ta is not None else 'off'}. "
             f"Largest Module A contributor: {a_top['parameter']} ({NAME[a_top['parameter']]}) at "
             f"{a_top['robust_z']:+.1f} lot-MADs from the lot median "
             f"({_fmt(a_top['value_0_24h_mean'], 3)} {UNIT[a_top['parameter']]} mean of 0h/24h vs lot median "
-            f"{_fmt(a_top['lot_median'], 3)} {UNIT[a_top['parameter']]})."
+            f"{_fmt(a_top['lot_median'], 3)} {UNIT[a_top['parameter']]}){grew}."
         )
     d = next(r for r in b_rows if r["parameter"] == driver)
     if d["forecast_168h"] is not None:

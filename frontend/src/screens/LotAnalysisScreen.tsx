@@ -21,11 +21,8 @@ export const LotAnalysisScreen: React.FC = () => {
   const production = useMemo(() => Object.values(predictions).find(p => p.moduleA?.threshold != null)?.moduleA?.threshold ?? null, [predictions]);
   const [thr, setThr] = useState(2);
   useEffect(() => { if (production != null) setThr(Number(production.toFixed(2))); }, [production]);
-  // The model's own statistic: the sum of positive robust z over the parameters present.
-  const scores = useMemo(() => parts.flatMap(p => {
-    const z = Object.entries(predictions[p.partId]?.moduleA?.robustZ ?? {}).filter(([k]) => used.includes(k as Param)).map(([, v]) => v as number);
-    return z.length ? [z.reduce((a, v) => a + Math.max(0, v), 0)] : [];
-  }), [parts, predictions, used]);
+  // The model's own score, as stored.
+  const scores = useMemo(() => parts.flatMap(p => predictions[p.partId]?.moduleA?.score ?? []), [parts, predictions]);
   const flagged = parts.filter(p => predictions[p.partId]?.moduleA?.flag).length;
   const drift = parts.filter(p => predictions[p.partId]?.moduleB?.flag).length;
   const whatIf = scores.filter(s => s >= thr).length;

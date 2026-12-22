@@ -21,48 +21,48 @@ fails if a fresh run does not reproduce them exactly.
 
 | Fold | Train lots | Test lots | Test parts | Chosen threshold A | Chosen threshold B | Inner-CV recall |
 |---:|---:|---:|---:|---:|---:|---:|
-| 0 | 32 | 8 | 800 | 1.2678 | 2.7483 | 84.8% |
-| 1 | 32 | 8 | 800 | 1.3408 | 1.8925 | 85.3% |
-| 2 | 32 | 8 | 800 | 1.2795 | 1.5014 | 88.1% |
-| 3 | 32 | 8 | 800 | 1.2756 | 1.2542 | 90.6% |
-| 4 | 32 | 8 | 800 | 1.2701 | 2.575 | 86.4% |
+| 0 | 32 | 8 | 800 | 3.9318 | 2.7483 | 79.9% |
+| 1 | 32 | 8 | 800 | 5.1157 | 1.8925 | 77.0% |
+| 2 | 32 | 8 | 800 | 3.9592 | 1.5014 | 81.7% |
+| 3 | 32 | 8 | 800 | 3.9643 | 1.2542 | 84.0% |
+| 4 | 32 | 8 | 800 | 3.9271 | 2.575 | 82.0% |
 
 ## Anomaly detection (flag = verdict REVIEW or REJECT)
 
 | Metric | Held-out lots | TRAIN (optimistic) |
 |---|---:|---:|
-| Recall | **86.4%** | 89.8% |
-| Precision | **15.6%** | 16.6% |
-| F2 (beta=2) | **45.4%** | 47.7% |
-| F1 | **26.5%** | 28.0% |
-| Weighted cost (FN x20 + FP x1) | **3099.0** | 2758.0 |
-| Weighted cost per 1,000 parts | **774.75** | 689.5 |
+| Recall | **79.0%** | 86.4% |
+| Precision | **20.0%** | 21.5% |
+| F2 (beta=2) | **49.7%** | 53.8% |
+| F1 | **31.9%** | 34.4% |
+| Weighted cost (FN x20 + FP x1) | **3089.0** | 2468.0 |
+| Weighted cost per 1,000 parts | **772.25** | 617.0 |
 | Reference: cost of flagging EVERY part | 3580 | 3580 |
 | Reference: cost of flagging NO part | 8400 | 8400 |
-| False-negative rate | **13.6%** | 10.2% |
-| TP | **363** | 377 |
-| FN (escapes) | **57** | 43 |
-| FP | **1959** | 1898 |
-| TN | **1621** | 1682 |
+| False-negative rate | **20.9%** | 13.6% |
+| TP | **332** | 363 |
+| FN (escapes) | **88** | 57 |
+| FP | **1329** | 1328 |
+| TN | **2251** | 2252 |
 
-Alternative threshold strategy **joint** under the same held-out protocol: recall 78.8%, precision 19.2%, F2 48.6%, weighted cost 3172 (FN 89, FP 1392); Module B's slope rule was disabled (k = +inf) in 0 of 5 folds.
+Alternative threshold strategy **joint** under the same held-out protocol: recall 77.9%, precision 20.6%, F2 50.0%, weighted cost 3123 (FN 93, FP 1263); Module B's slope rule was disabled (k = +inf) in 2 of 5 folds.
 
 ### Catch rate by defect class (held-out)
 
 | Class | Parts | Flagged (held-out) | Flagged (TRAIN) |
 |---|---:|---:|---:|
-| `LATE_DRIFT` | 72 | **59.7%** | 72.2% |
-| `LEVEL_OUTLIER` | 88 | **100.0%** | 100.0% |
-| `NORMAL` | 3580 | **54.7%** | 53.0% |
-| `STEEP_DRIFT` | 179 | **84.4%** | 87.2% |
-| `SUBTLE_MULTIVARIATE` | 81 | **100.0%** | 100.0% |
+| `LATE_DRIFT` | 72 | **38.9%** | 65.3% |
+| `LEVEL_OUTLIER` | 88 | **98.9%** | 100.0% |
+| `NORMAL` | 3580 | **37.1%** | 37.1% |
+| `STEEP_DRIFT` | 179 | **78.2%** | 83.2% |
+| `SUBTLE_MULTIVARIATE` | 81 | **95.1%** | 97.5% |
 
 ## Module B: 168h forecast accuracy
 
 | Parameter | Held-out MAE | Held-out RMSE | Linear baseline MAE (held-out) | TRAIN MAE (optimistic) | 90% interval: held-out coverage | Mean width (min-max) |
 |---|---:|---:|---:|---:|---:|---:|
-| `leakage_current_ua` | **1.9059** | 6.1036 | 3.6765 | 1.6866 | **90.4%** | 6.048 (0.273-193.993) |
-| `iddq_ma` | **0.1490** | 0.5415 | 0.3419 | 0.1294 | **91.0%** | 0.426 (0.046-13.721) |
+| `leakage_current_ua` | **1.9059** | 6.1036 | 3.6765 | 1.6866 | **90.8%** | 6.064 (0.273-193.993) |
+| `iddq_ma` | **0.1490** | 0.5415 | 0.3419 | 0.1294 | **91.0%** | 0.427 (0.048-13.721) |
 | `propagation_delay_ns` | **0.0342** | 0.0431 | 0.2424 | 0.0309 | **90.5%** | 0.146 (0.107-0.219) |
 
 ### Module B model selection (nested lot-grouped CV, `python -m evaluation.module_b_study`)
@@ -91,27 +91,27 @@ so the effect of the data change is visible. The pipeline and its configuration 
 | Held-out metric | Physics (primary) | Legacy |
 |---|---:|---:|
 | Lots / parts / defective | **40 / 4000 / 420** | 10 / 1000 / 96 |
-| Recall | **86.4%** | 78.1% |
-| Precision | **15.6%** | 20.1% |
-| F2 | **45.4%** | 49.5% |
-| Weighted cost | **3099** | 718 |
+| Recall | **79.0%** | 84.4% |
+| Precision | **20.0%** | 13.2% |
+| F2 | **49.7%** | 40.6% |
+| Weighted cost | **3089** | 832 |
 | Cost of flagging every part | **3580** | 904 |
-| Cost per 1,000 parts | **774.75** | 718 |
+| Cost per 1,000 parts | **772.25** | 832 |
 | Leakage 168h MAE (uA) | **1.9059** | 1.9299 |
 | Leakage 168h RMSE (uA) | **6.1036** | 5.1124 |
 | Linear baseline MAE (uA) | **3.6765** | 5.9695 |
-| 90% interval coverage (leakage) | **90.4%** | 89.0% |
-| LATE_DRIFT catch rate | **59.7%** | 37.5% |
-| Threshold A across folds | **1.287 +/- 0.031 (range 1.268-1.341; off in 0)** | 2.155 +/- 0.467 (range 1.662-2.930; off in 0) |
+| 90% interval coverage (leakage) | **90.8%** | 89.1% |
+| LATE_DRIFT catch rate | **38.9%** | 54.2% |
+| Threshold A across folds | **4.180 +/- 0.524 (range 3.927-5.116; off in 0)** | 2.723 +/- 0.952 (range 1.675-3.522; off in 0) |
 | Threshold B (k) across folds | **1.994 +/- 0.653 (range 1.254-2.748; off in 0)** | 5.530 +/- 2.758 (range 2.546-8.242; off in 0) |
 
 Physics generator, drift-defect catch rate by signal present at 24h (held-out):
 
 | 24h signal | Parts | Flagged |
 |---|---:|---:|
-| clear | 98 | 88.8% |
-| partial | 70 | 82.9% |
-| none | 83 | 59.0% |
-| reference: NORMAL parts (false-alarm rate) | 3580 | 54.7% |
+| clear | 98 | 86.7% |
+| partial | 70 | 72.9% |
+| none | 83 | 38.6% |
+| reference: NORMAL parts (false-alarm rate) | 3580 | 37.1% |
 
 A catch rate close to the NORMAL false-alarm rate means the method has no real signal for that group.

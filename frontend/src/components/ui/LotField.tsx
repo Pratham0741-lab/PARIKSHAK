@@ -165,7 +165,8 @@ export const LotField: React.FC<{
   const topIdx = topPartId ? parts.findIndex(p => p.partId === topPartId) : -1;
   const tagged = moving ? null : hover ?? (topIdx >= 0 ? topIdx : null);
   const tagX = tagged != null ? xy[2 * tagged] : 0, tagY = tagged != null ? xy[2 * tagged + 1] : 0;
-  const tagLeft = tagX > width - 300;
+  // Above the dot, not beside it: neighbours with close readings sit left and right.
+  const tagCentre = Math.min(Math.max(tagX, 90), width - 90);
   const limitX = limit != null ? x(limit) : null;
   const ticks = logTicks(model.lo, model.hi).filter(t => (limitX == null || Math.abs(x(t) - limitX) > 34));
   const summary = `${parts.length} parts at ${hour} hours. Lot median ${sig(median)} ${unit}${limit != null ? `, datasheet limit ${sig(limit)} ${unit}` : ''}.`;
@@ -189,7 +190,7 @@ export const LotField: React.FC<{
           {median != null && <span className={`absolute -translate-x-1/2 whitespace-nowrap ${width < 620 ? 'top-10' : 'top-3'}`} style={{ left: Math.max(x(median), 110) }}>Normal for this lot, {sig(median)} {unit}</span>}
           {ticks.map(t => <span key={t} className="absolute bottom-3 -translate-x-1/2 text-ink/70" style={{ left: x(t) }}>{t}</span>)}
           {tagged != null && parts[tagged] && (
-            <span className="absolute whitespace-nowrap rounded bg-ink px-2.5 py-1 font-medium text-white" style={{ left: tagX + (tagLeft ? -(model.r + 9) : model.r + 9), top: tagY - 15, transform: tagLeft ? 'translateX(-100%)' : undefined }}>
+            <span className="absolute whitespace-nowrap rounded bg-ink px-2.5 py-1 font-medium text-white" style={{ left: tagCentre, top: tagY - model.r - 8, transform: 'translate(-50%, -100%)' }}>
               {shortId(parts[tagged].partId, lotNumber)}, {parts[tagged].readings[hour] != null ? `${sig(parts[tagged].readings[hour])} ${unit}` : 'no reading'}
             </span>
           )}

@@ -10,6 +10,8 @@
  * (persisted in localStorage).
  */
 
+import { authHeader } from './auth';
+import { DEFAULT_API_URL } from './config';
 import {
   ApiMode, AuditEvent, BenchmarkMetrics, CostCurve, Decision, Explanation, IngestOptions, IngestResult, IngestScreening, IngestSummary, Lot,
   PARAMS, Param, Part, PartStatus, Prediction, Reading, SystemConfig, Verdict,
@@ -36,7 +38,7 @@ const STREAM_THRESHOLD = 2_000_000; // characters; above this the CSV is sent to
 export interface Costs { fnCost?: number; fpCost?: number }
 const costQuery = (c?: Costs) => (c?.fnCost != null ? `&fn_cost=${c.fnCost}` : '') + (c?.fpCost != null ? `&fp_cost=${c.fpCost}` : '');
 
-export const DEFAULT_API_URL: string = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:8000/api/v1';
+export { DEFAULT_API_URL };
 const BUILD_MODE: ApiMode = (import.meta.env.VITE_API_MODE as string | undefined) === 'offline' ? 'offline' : 'http';
 const MODE_KEY = 'parikshak.apiMode';
 
@@ -100,12 +102,14 @@ export function mapPart(dto: Json, param: Param = 'leakage_current_ua'): { part:
   let statusSource: Part['statusSource'] = 'model';
   let reason = 'No prediction';
   let inspector: string | undefined;
+  let inspectorVerified: boolean | undefined;
   let updatedAt: string | undefined;
   if (d) {
     status = DISPOSITION_TO_STATUS[d.disposition] ?? 'Review';
     statusSource = 'inspector';
     reason = `Inspector: ${d.inspector_notes}`;
     inspector = d.inspector_id;
+    inspectorVerified = !!d.verified;
     updatedAt = d.reviewed_at;
   } else if (p) {
     status = VERDICT_TO_STATUS[p.verdict as Verdict] ?? 'Review';
@@ -125,6 +129,7 @@ export function mapPart(dto: Json, param: Param = 'leakage_current_ua'): { part:
     reason,
     isFlagged: status !== 'Accept',
     inspector,
+    inspectorVerified,
     updatedAt,
   };
   return { part, prediction: p ? mapPrediction(dto.serial_number, p) : null };
@@ -196,6 +201,7 @@ export function mapExplanation(e: Json): Explanation {
       contributions: (e.module_a.contributions as Json[]).map(c => ({
         parameter: c.parameter, robustZ: num(c.robust_z), contribution: num(c.contribution),
         value: num(c.value_0_24h_mean), lotMedian: num(c.lot_median),
+        growth: num(c.growth), lotGrowth: num(c.lot_median_growth), growthZ: num(c.growth_z),
       })),
       topContributor: e.module_a.top_contributor ?? null,
     },
@@ -275,7 +281,7 @@ export class HttpApi implements ParikshakApi {
   private async req<T>(path: string, init?: RequestInit): Promise<T> {
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
       ...init,
-      headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+      headers: { 'Content-Type': 'application/json', ...authHeader(), ...(init?.headers ?? {}) },
     });
     if (!res.ok) {
       let detail: unknown = undefined;

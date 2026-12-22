@@ -1,0 +1,110 @@
+{
+  "pretrained": "physics seed 42, 40 lots x 100 parts",
+  "cost": {
+    "fn_cost": 20.0,
+    "fp_cost": 1.0,
+    "recall_target": null
+  },
+  "max_flag_rate": 0.4,
+  "min_parts_full_train": 500,
+  "example_files": {
+    "chosen_path": "trained on file",
+    "banner": [],
+    "validation_on_training_file": [
+      {
+        "path": "trained on file",
+        "flag_rate": 0.7333333333333333,
+        "rejected_because": []
+      },
+      {
+        "path": "pretrained + file-level outlier calibration",
+        "flag_rate": 0.5447916666666667,
+        "rejected_because": []
+      },
+      {
+        "path": "pretrained (no calibration)",
+        "flag_rate": 0.42291666666666666,
+        "rejected_because": []
+      }
+    ],
+    "test_lots": {
+      "trained on file": {
+        "n": 320,
+        "flagged": 246,
+        "defective": 39,
+        "fn": 3,
+        "fp": 210,
+        "cost": 270.0,
+        "flag_all_cost": 281.0
+      },
+      "pretrained + file-level outlier calibration": {
+        "n": 320,
+        "flagged": 179,
+        "defective": 39,
+        "fn": 6,
+        "fp": 146,
+        "cost": 266.0,
+        "flag_all_cost": 281.0
+      },
+      "pretrained (no calibration)": {
+        "n": 320,
+        "flagged": 136,
+        "defective": 39,
+        "fn": 9,
+        "fp": 106,
+        "cost": 286.0,
+        "flag_all_cost": 281.0
+      },
+      "chosen": {
+        "n": 320,
+        "flagged": 246,
+        "defective": 39,
+        "fn": 3,
+        "fp": 210,
+        "cost": 270.0,
+        "flag_all_cost": 281.0
+      }
+    }
+  },
+  "fresh_20_single_lots": {
+    "seed": 3131,
+    "chosen_path_counts": {
+      "pretrained (no calibration)": 20
+    },
+    "totals": {
+      "pretrained + file-level outlier calibration": {
+        "n": 2000.0,
+        "flagged": 885.0,
+        "defective": 191.0,
+        "fn": 55.0,
+        "fp": 749.0,
+        "cost": 1849.0,
+        "flag_all_cost": 1809.0,
+        "flag_rate": 0.4425,
+        "recall": 0.7120418848167539
+      },
+      "pretrained (no calibration)": {
+        "n": 2000.0,
+        "flagged": 904.0,
+        "defective": 191.0,
+        "fn": 42.0,
+        "fp": 755.0,
+        "cost": 1595.0,
+        "flag_all_cost": 1809.0,
+        "flag_rate": 0.452,
+        "recall": 0.7801047120418848
+      },
+      "chosen": {
+        "n": 2000.0,
+        "flagged": 904.0,
+        "defective": 191.0,
+        "fn": 42.0,
+        "fp": 755.0,
+        "cost": 1595.0,
+        "flag_all_cost": 1809.0,
+        "flag_rate": 0.452,
+        "recall": 0.7801047120418848
+      }
+    }
+  }
+}

@@ -70,6 +70,9 @@ Screens read everything through the `ParikshakApi` interface in `src/data/api.ts
 `src/data/judgeApi.ts` and `src/data/modelApi.ts` cover judge mode and the model report / model bundles. State lives
 in one Zustand store, `src/store/useStore.ts`.
 
+`src/data/auth.ts` handles inspector sign-in. `InspectorField` shows a typed ID while the server has no inspector
+accounts, and a badge and PIN form once it has. The session token lives in the browser tab and ends with it.
+
 ---
 
 ## 5. Screens

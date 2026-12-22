@@ -157,7 +157,7 @@ async def test_api_train_predict_score_matches_cli(client, data, tmp_path, capsy
     assert np.isfinite(ui["regression"]["mae"])
 
 
-def test_small_file_uses_pretrained_with_file_calibration_and_guard_banner(data):
+def test_small_file_uses_the_pretrained_thresholds_and_says_so(data):
     train_df, _ = data
     pretrained = ScreeningModel(random_state=0).fit(PhysicsBurnInGenerator(num_lots=6, components_per_lot=40,
                                                                            random_seed=99).generate_dataset())
@@ -165,10 +165,8 @@ def test_small_file_uses_pretrained_with_file_calibration_and_guard_banner(data)
     jm, _, _ = judge.train(read_table(wide_csv(one)), "one.csv", CostConfig(), pretrained=pretrained, max_flag_rate=0.0)
     tried = {p["path"]: p for p in jm.info["paths_tried"]}
     assert set(tried) == {judge.PATH_CALIBRATED, judge.PATH_PRETRAINED}
-    # the lower validation cost wins; the flag-rate ceiling is a warning, not a gate
-    assert jm.info["path"] == min(tried, key=lambda k: tried[k]["validation_cost"])
-    assert jm.model.module_b is pretrained.module_b  # Module B is the pretrained one either way
-    assert jm.model.thresholds_["threshold_b"] == pretrained.thresholds_["threshold_b"]
+    # too few defects to move a threshold: the pretrained model is used as it is, and the calibrated one only reported
+    assert jm.info["path"] == judge.PATH_PRETRAINED and jm.model is pretrained
     assert any("too small" in b for b in jm.info["banner"])
     assert jm.info["flag_rate_warning"] and "ceiling" in jm.info["flag_rate_warning"]
     assert not any("ceiling" in b for b in jm.info["banner"])

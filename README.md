@@ -25,6 +25,10 @@ make dev                                   # API http://localhost:8000/docs, UI 
 Full containerised stack, from a clean checkout: `docker compose up --build` (UI :8080, API :8000).
 Startup order: postgres → `burnin_init` (migrations, seeding, out-of-fold screening; exits 0) →
 backend → frontend. The model artifact lives on the `burnin_model_artifacts` volume.
+After updating an existing install to a new model version, re-screen the stored lots once:
+`docker compose exec burnin_backend python ml_engine/run_screening.py` (about 3 minutes).
+
+**Showing it to someone?** [docs/DEMO.md](docs/DEMO.md) is a five-minute script with the questions people ask.
 
 Checks against the running stack:
 
@@ -45,8 +49,11 @@ cd frontend && node scripts/screenshots.mjs # all 9 screens -> reports/screensho
 | `python -m evaluation.module_b_study` | Nested lot-grouped CV model selection for Module B |
 | `python -m evaluation.module_a_dev_study` | Module A decision-statistic selection on development seeds |
 | `python ml_engine/run_screening.py [--fn-cost 20 --fp-cost 1 --report-train]` | Screen all labelled lots out-of-fold, persist predictions, save the model artifact |
+| `python scripts/inspectors.py add ISRO-412 --name "A. Rao"` | Add an inspector (asks for a PIN); also `list`, `set-pin`, `disable`, `enable`. The first account turns sign-in on |
 | `python -m evaluation.score --predictions p.csv --truth t.csv` | Score predictions against separately held ground truth |
 | `python -m app.artifacts save --train-file F` / `load models/latest.pkl [--install]` | Portable model bundle (.pkl; checksum, restricted unpickling, self-test). Bundles live in `models/` (host bind mount, survives `docker compose down -v`); API `POST /api/v1/model/export`, `POST /model/import`, `GET /model/artifacts`; reference bundle `examples/artifacts/reference.pkl` |
+
+`.github/workflows/ci.yml` runs the linters, the frontend tests and build, and the Python tests on every push.
 
 ---
 
@@ -77,10 +84,13 @@ Missing cells are imputed with the lot median and flagged (never zero-filled), a
 **Only 0h and 24h readings are model inputs.** `ml_engine/features.py` drops later intervals before
 building features and raises if a 96h/168h-derived column reaches a feature matrix.
 
-**Module A (lot-relative outliers).** Each part is compared with its own lot's median and MAD of
-the 0h/24h mean. The decision score is the sum of positive robust z-scores over the three
-parameters (chosen on development seeds, `evaluation/module_a_dev_study.py`). Mahalanobis
-(Ledoit-Wolf) and Isolation Forest scores are reported as diagnostics.
+**Module A (lot-relative outliers).** Each part is compared with its own lot's median and MAD in two
+ways: its level (the 0h/24h mean) and its early growth (`log(v24 / v0)`). The decision score is the sum
+of the positive robust z-scores of both, over the three parameters. It was chosen on development seeds
+(`evaluation/module_a_dev_study.py`), by ranking and by total cost, and checked on seeds not used for the
+choice. Compared with the level alone it flags far fewer good parts but also misses more defects. The
+total cost was lower on all nine of those seeds, and higher on the legacy generator. Mahalanobis (Ledoit-Wolf)
+and Isolation Forest scores are reported as diagnostics.
 
 **Module B (drift forecast).** LightGBM predicts `log(v168 / v24)` per parameter from 0h/24h
 values and lot-relative features. The configuration was chosen by nested lot-grouped CV against
@@ -99,8 +109,8 @@ by a model that never saw the part's lot. Metrics: recall, precision, F2, FN-wei
 flag-all / flag-none reference costs), confusion matrix, 168h MAE/RMSE vs. linear baseline, interval
 coverage, and catch rate per defect class.
 
-**Explainability.** Per part: Module A's exact additive decomposition (robust z per parameter vs the
-lot median), Module B's TreeSHAP contributions (LightGBM `pred_contrib`), the safety-slope
+**Explainability.** Per part: Module A's exact additive decomposition (level and 24 h change per
+parameter, against the lot), Module B's TreeSHAP contributions (LightGBM `pred_contrib`), the safety-slope
 derivation, the prediction interval and the static-limit status, rendered into a plain-language
 justification (`ml_engine/explain.py`, `GET /api/v1/components/{id}/explain`).
 
@@ -111,6 +121,8 @@ justification (`ml_engine/explain.py`, `GET /api/v1/components/{id}/explain`).
    168h outlier at the fixed Iglewicz-Hoaglin cut-off 3.5) stands in. The UI shows "Trained on
    <file>, <n> parts, <k> lots", the data sha256 and a lot-grouped out-of-fold estimate. For a file
    with fewer than 3 lots the estimate uses a within-file split labelled "single-lot, less reliable".
+   A file too small to train on is screened with the pretrained thresholds, and the UI says so
+   (`evaluation/judge_small_lots.py` compares this with calibrating on the file).
 2. Predict from 0h/24h (`POST /judge/predict`; 96h/168h are ignored). Download `preds.csv` with
    the columns Part_ID, Predicted_168h, PI_low, PI_high, Anomaly_score, Flag, Reason.
 3. Score against a ground-truth file (`POST /judge/score`). The panel prints the command that reproduces it:
@@ -119,6 +131,12 @@ Example files: `python scripts/make_judge_files.py` writes `examples/judge/{trai
 
 **QA workflow.** Every disposition requires an inspector ID and a written justification
 (`POST /api/v1/reviews/{id}/action`) and is written to the audit log (`GET /api/v1/audit`).
+
+**Inspector sign-in.** A fresh install is open: the ID is typed and marked as not checked. Once an
+administrator adds the first inspector with `scripts/inspectors.py`, recording a decision, adding a lot,
+training in judge mode and loading a model all need a badge and PIN; reading stays open. PINs are stored
+as scrypt hashes and session tokens as SHA-256. Five wrong PINs lock the badge for a minute, and sessions end after
+`SESSION_HOURS`. The report and its CSV show which decisions were made while signed in.
 
 ---
 
@@ -139,11 +157,13 @@ tests/          pytest suite (isolated test database)
 - Data is synthetic. In the generator, `LATE_DRIFT` parts are indistinguishable from normal parts
   at 24h by construction, so no 0h/24h method can reliably catch them. Their held-out catch rate is
   reported separately in the evaluation report.
-- Precision is low at the default 20 : 1 cost: on held-out lots more than half of the normal parts are flagged,
-  and the total cost is only moderately below flagging every part (both are in the evaluation report).
+- Precision is low at the default 20 : 1 cost: on held-out lots more than a third of the normal parts are flagged,
+  about a fifth of the defects are missed, and the total cost is only moderately below flagging every part (all in the
+  evaluation report). A lower false-alarm rate can be had only by missing more defects, and the other way round.
 - The default dataset has 40 lots. The chosen thresholds, Module B's k in particular, still vary between folds
   (listed per fold in the report).
 - Lots of fewer than 10 parts are screened, but with a warning: a median and MAD over so few parts say little.
-- There is no user login. The inspector ID on a disposition is whatever was typed, so run it on a trusted network.
+- Sign-in protects writing, not reading, and the API speaks plain HTTP. Run it on a trusted network, or put a
+  TLS proxy in front of it.
 - Module B forecasts for parts far outside the training range (e.g. extreme early drift) can
   overshoot. The conformal interval widens for such parts.

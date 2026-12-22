@@ -73,9 +73,12 @@ export const PartDetailScreen: React.FC = () => {
   const d = pred?.moduleB?.perParam[param] ?? null;
   const readings: Record<number, number | null> = Object.fromEntries(INTERVALS.map(t => [t, part.allReadings.find(r => r.intervalHours === t)?.values[param] ?? null]));
   const later = [96, 168].some(t => readings[t] != null);
-  const aZ = exp?.moduleA.contributions.filter(c => c.robustZ != null) ?? [];
+  const aZ = (exp?.moduleA.contributions ?? []).flatMap(c => [
+    { key: `${c.parameter}-level`, label: PARAM_LABEL[c.parameter], z: c.robustZ },
+    { key: `${c.parameter}-growth`, label: `${PARAM_LABEL[c.parameter]}, 24 h change`, z: c.growthZ ?? null },
+  ]).filter((x): x is { key: string; label: string; z: number } => x.z != null);
   const bC = (exp?.moduleB.contributions ?? []).filter(c => c.feature !== '__other__').slice(0, 5);
-  const maxZ = Math.max(1, ...aZ.map(c => Math.abs(c.robustZ as number)));
+  const maxZ = Math.max(1, ...aZ.map(c => Math.abs(c.z)));
   const maxC = Math.max(1e-9, ...bC.map(c => Math.abs(c.value)));
   const verdict = pred?.verdict;
   const driver = exp?.moduleB.driver ?? param;
@@ -123,8 +126,8 @@ export const PartDetailScreen: React.FC = () => {
             <div className="grid gap-x-14 gap-y-8 lg:grid-cols-2">
               <div>
                 <h3 className="font-semibold">Compared with its lot</h3>
-                <p className="mb-3 text-muted">Score {fmt(exp.moduleA.score)}, flagged from {fmt(exp.moduleA.threshold)}. Distance from the lot's median, in robust z.</p>
-                {aZ.map(c => <SignedBar key={c.parameter} label={PARAM_LABEL[c.parameter]} value={c.robustZ as number} max={maxZ} text={(c.robustZ as number).toFixed(2)} />)}
+                <p className="mb-3 text-muted">Score {fmt(exp.moduleA.score)}, flagged from {fmt(exp.moduleA.threshold)}. Distance from the lot's median, in robust z. The score adds up the bars to the right.</p>
+                {aZ.map(c => <SignedBar key={c.key} label={c.label} value={c.z} max={maxZ} text={c.z.toFixed(2)} />)}
               </div>
               <div>
                 <h3 className="font-semibold">Drift by 168 hours</h3>

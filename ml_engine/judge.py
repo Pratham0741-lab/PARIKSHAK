@@ -120,7 +120,9 @@ def explanation(row: pd.Series, params: List[str]) -> Dict[str, Any]:
     return {
         "module_a": {"score": f(row["module_a_score"]), "threshold": f(row["threshold_a"]), "flag": bool(row["module_a_flag"]),
                      "top_parameter": a_top, "robust_z": f(row[f"robust_z_{a_top}"]),
-                     "value_0_24h_mean": f(row[f"a_value_{a_top}"]), "lot_median": f(row[f"a_lot_median_{a_top}"])},
+                     "value_0_24h_mean": f(row[f"a_value_{a_top}"]), "lot_median": f(row[f"a_lot_median_{a_top}"]),
+                     "growth": f(row[f"a_growth_{a_top}"]), "lot_median_growth": f(row[f"a_lot_growth_{a_top}"]),
+                     "growth_z": f(row[f"a_growth_z_{a_top}"])},
         "module_b": {"score": f(row["module_b_score"]), "k": f(row["threshold_b"]), "flag": bool(row["module_b_flag"]),
                      "top_parameter": b_top, "predicted_rate": f(row[f"rate_{b_top}"]),
                      "safety_slope": f(row[f"safety_slope_{b_top}"])},
@@ -254,7 +256,8 @@ def train(table, filename: str, cost: Optional[CostConfig] = None, seed: int = 4
       1. trained on file - only if the file has >= MIN_LOTS lots and >= min_parts parts (lot-grouped OOF); used if
          its validation cost beats flag-everything (_guard);
       2. otherwise "pretrained + file-level outlier calibration" vs "pretrained (no calibration)" (both need
-         `pretrained`, the production pipeline for these parameters): the lower validation cost wins.
+         `pretrained`, the production pipeline for these parameters): the lower validation cost wins. A file too
+         small for path 1 always uses the uncalibrated one; the calibrated one is only reported.
     If no path beats flag-everything, the lowest-cost path is used and a banner says so. A validation flag rate
     above max_flag_rate is a warning (flag_rate_warning), not a gate."""
     from evaluation.score import score_export
@@ -311,10 +314,13 @@ def train(table, filename: str, cost: Optional[CostConfig] = None, seed: int = 4
     else:
         if full:
             banner.append(f"{PATH_FULL}: " + "; ".join(full[0][5]) + " - using the pretrained paths")
-        pool = pre or full
+        # A file too small to train on is also too small to move the outlier threshold: with about ten defects the
+        # choice is mostly noise, and it cost more than leaving the pretrained threshold alone on every set of
+        # fresh lots checked (reports/judge_small_lots*.json).
+        pool = [c for c in pre if c[0] == PATH_PRETRAINED or not small] or full
         chosen = min(pool, key=lambda c: c[4]["detection"]["weighted_cost"])  # lower validation cost wins
         if all(c[5] for c in scored):
-            banner.append(f"no path beats flag-everything on validation; using the lowest-cost path '{chosen[0]}' "
+            banner.append(f"no path beats flag-everything on validation; using '{chosen[0]}' "
                           f"(cost {chosen[4]['detection']['weighted_cost']:.0f} vs flag-everything "
                           f"{chosen[4]['trivial_policies']['flag_all_parts']['weighted_cost']:.0f})")
     path, model, val, split, metrics, _ = chosen

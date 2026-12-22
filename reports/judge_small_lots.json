@@ -8,70 +8,60 @@
   "max_flag_rate": 0.4,
   "min_parts_full_train": 500,
   "example_files": {
-    "chosen_path": "pretrained + file-level outlier calibration",
-    "banner": [
-      "trained on file: validation cost 888 does not beat flag-everything (873); flag rate 90.6% exceeds the 40% ceiling - falling back to 'pretrained + file-level outlier calibration'",
-      "pretrained + file-level outlier calibration: flag rate 49.3% exceeds the 40% ceiling - used anyway (fallback path)"
-    ],
+    "chosen_path": "trained on file",
+    "banner": [],
     "validation_on_training_file": [
       {
         "path": "trained on file",
-        "flag_rate": 0.90625,
-        "rejected_because": [
-          "validation cost 888 does not beat flag-everything (873)",
-          "flag rate 90.6% exceeds the 40% ceiling"
-        ]
+        "flag_rate": 0.7333333333333333,
+        "rejected_because": []
       },
       {
         "path": "pretrained + file-level outlier calibration",
-        "flag_rate": 0.49270833333333336,
-        "rejected_because": [
-          "flag rate 49.3% exceeds the 40% ceiling"
-        ]
+        "flag_rate": 0.5447916666666667,
+        "rejected_because": []
       },
       {
         "path": "pretrained (no calibration)",
-        "flag_rate": 0.5552083333333333,
-        "rejected_because": [
-          "flag rate 55.5% exceeds the 40% ceiling"
-        ]
+        "flag_rate": 0.42291666666666666,
+        "rejected_because": []
       }
     ],
     "test_lots": {
       "trained on file": {
         "n": 320,
-        "flagged": 293,
+        "flagged": 246,
         "defective": 39,
         "fn": 3,
-        "fp": 257,
-        "cost": 317.0,
+        "fp": 210,
+        "cost": 270.0,
         "flag_all_cost": 281.0
       },
       "pretrained + file-level outlier calibration": {
         "n": 320,
-        "flagged": 159,
+        "flagged": 179,
         "defective": 39,
-        "fn": 9,
-        "fp": 129,
-        "cost": 309.0,
+        "fn": 6,
+        "fp": 146,
+        "cost": 266.0,
         "flag_all_cost": 281.0
       },
       "pretrained (no calibration)": {
         "n": 320,
-        "flagged": 194,
+        "flagged": 136,
         "defective": 39,
-        "fn": 8,
-        "fp": 163,
-        "cost": 323.0,
+        "fn": 9,
+        "fp": 106,
+        "cost": 286.0,
         "flag_all_cost": 281.0
       },
       "chosen": {
         "n": 320,
-        "flagged": 159,
+        "flagged": 246,
         "defective": 39,
-        "fn": 9,
-        "fp": 129,
-        "cost": 309.0,
+        "fn": 3,
+        "fp": 210,
+        "cost": 270.0,
         "flag_all_cost": 281.0
       }
     }
@@ -79,41 +69,41 @@
   "fresh_20_single_lots": {
     "seed": 2027,
     "chosen_path_counts": {
-      "pretrained + file-level outlier calibration": 20
+      "pretrained (no calibration)": 20
     },
     "totals": {
       "pretrained + file-level outlier calibration": {
         "n": 2000.0,
-        "flagged": 817.0,
+        "flagged": 771.0,
         "defective": 178.0,
-        "fn": 48.0,
-        "fp": 687.0,
-        "cost": 1647.0,
+        "fn": 50.0,
+        "fp": 643.0,
+        "cost": 1643.0,
         "flag_all_cost": 1822.0,
-        "flag_rate": 0.4085,
-        "recall": 0.7303370786516854
+        "flag_rate": 0.3855,
+        "recall": 0.7191011235955056
       },
       "pretrained (no calibration)": {
         "n": 2000.0,
-        "flagged": 1139.0,
+        "flagged": 854.0,
         "defective": 178.0,
-        "fn": 27.0,
-        "fp": 988.0,
-        "cost": 1528.0,
+        "fn": 36.0,
+        "fp": 712.0,
+        "cost": 1432.0,
         "flag_all_cost": 1822.0,
-        "flag_rate": 0.5695,
-        "recall": 0.848314606741573
+        "flag_rate": 0.427,
+        "recall": 0.797752808988764
       },
       "chosen": {
         "n": 2000.0,
-        "flagged": 817.0,
+        "flagged": 854.0,
         "defective": 178.0,
-        "fn": 48.0,
-        "fp": 687.0,
-        "cost": 1647.0,
+        "fn": 36.0,
+        "fp": 712.0,
+        "cost": 1432.0,
         "flag_all_cost": 1822.0,
-        "flag_rate": 0.4085,
-        "recall": 0.7303370786516854
+        "flag_rate": 0.427,
+        "recall": 0.797752808988764
       }
     }
   }

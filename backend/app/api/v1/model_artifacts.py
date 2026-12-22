@@ -10,11 +10,12 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.api.v1.judge import _ACTIVE, _LOCK, clean, models_dir
+from backend.app.core.auth import require_inspector
 from ml_engine import judge
 from ml_engine.artifacts import LATEST, BundleError, describe, load_bundle
 
@@ -55,7 +56,8 @@ def _import(data: bytes) -> Dict[str, Any]:
     return describe(meta, dest)
 
 
-@router.post("/import", summary="Upload a .pkl bundle (raw body); verified, then made the active model")
+@router.post("/import", dependencies=[Depends(require_inspector)],
+             summary="Upload a .pkl bundle (raw body); verified, then made the active model")
 async def import_bundle(request: Request) -> Dict[str, Any]:
     data = await request.body()
     if not data or len(data) > MAX_BYTES:

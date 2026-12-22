@@ -9,6 +9,7 @@ x-backend-env: &backend-env
   POSTGRES_DB: ${POSTGRES_DB:-burn_in_db}
   APP_ENV: production
   DEBUG: "false"
+  SESSION_HOURS: ${SESSION_HOURS:-12}
 
 services:
   burnin_postgres:

@@ -3,6 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { MIN_COMMENT_LENGTH, useStore } from '../../store/useStore';
 import { PartStatus } from '../../data/types';
+import { InspectorField } from './InspectorField';
 import { Button } from './primitives';
 
 const OPTIONS: { status: PartStatus; label: string; hint: string; cls: string }[] = [
@@ -14,7 +15,7 @@ const OPTIONS: { status: PartStatus; label: string; hint: string; cls: string }[
 /** Every disposition change (single, bulk or keyboard) goes through this drawer: a mandatory written comment and
  * the inspector ID; the backend writes the audit log. */
 export const DecisionDrawer: React.FC = () => {
-  const { decisionDialog, closeDecisionDialog, submitDecision, parts, inspector, setInspector, mode } = useStore();
+  const { decisionDialog, closeDecisionDialog, submitDecision, parts, auth, mode } = useStore();
   const [status, setStatus] = useState<PartStatus>(decisionDialog.status);
   const [comment, setComment] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -68,10 +69,7 @@ export const DecisionDrawer: React.FC = () => {
               ))}
             </div>
           </fieldset>
-          <label className="font-semibold">Inspector ID
-            <input value={inspector} onChange={e => setInspector(e.target.value)} placeholder="Your badge ID"
-              className="field mt-1.5 block w-full font-normal" />
-          </label>
+          <InspectorField />
           <label className="font-semibold">Reason <span className="font-normal text-muted">(at least {MIN_COMMENT_LENGTH} characters)</span>
             <textarea autoFocus value={comment} onChange={e => setComment(e.target.value)} rows={5} data-testid="decision-comment"
               className="field mt-1.5 block w-full font-normal" />
@@ -79,9 +77,9 @@ export const DecisionDrawer: React.FC = () => {
           {error && <div className="text-reject" role="alert">{error}</div>}
           <div className="mt-auto flex justify-end gap-2">
             <Button onClick={closeDecisionDialog}>Cancel</Button>
-            <Button variant="primary" onClick={onSubmit} disabled={tooShort || busy}>{busy ? 'Saving…' : 'Record decision'}</Button>
+            <Button variant="primary" onClick={onSubmit} disabled={tooShort || busy || (auth.required && !auth.inspector)}>{busy ? 'Saving…' : 'Record decision'}</Button>
           </div>
-          <p className="text-sm text-muted">Saved to the audit log with your ID and reason.</p>
+          <p className="text-sm text-muted">{auth.required ? 'Saved to the audit log under your badge.' : 'Saved to the audit log with your ID and reason. The ID is not checked.'}</p>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

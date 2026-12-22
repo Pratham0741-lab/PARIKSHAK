@@ -24,7 +24,7 @@ def test_intervals_differ_across_parts(crossfit):
     assert (width > 0).all()
     assert width.nunique() > len(p) * 0.5  # per-part, not a constant band
     assert width.max() > 2 * width.min()
-    assert ((p["pi_lo_leakage_168h"] <= p["pred_leakage_168h"]) & (p["pred_leakage_168h"] <= p["pi_hi_leakage_168h"])).mean() > 0.95
+    assert ((p["pi_lo_leakage_168h"] <= p["pred_leakage_168h"]) & (p["pred_leakage_168h"] <= p["pi_hi_leakage_168h"])).all()
 
 
 def test_conformal_correction_is_computed_from_validation_residuals(crossfit):

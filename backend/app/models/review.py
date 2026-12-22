@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
@@ -85,6 +86,14 @@ class InspectorReview(Base):
         server_default=func.now(),
         nullable=False,
         doc="Immutable timestamp of inspector review submission",
+    )
+
+    verified: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+        doc="True if the inspector was signed in; False if the ID was only typed",
     )
 
     # Relationship

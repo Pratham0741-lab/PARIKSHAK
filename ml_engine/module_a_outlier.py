@@ -7,10 +7,12 @@ Isolation Forest fitted on lot-normalised training data. Only 0h and 24h reading
 so the detector can run at the 24h checkpoint and never sees 96h/168h values.
 
 Decision score (module_a_score): the sum over parameters of the POSITIVE lot-relative robust
-z-scores, i.e. how far, in lot-MAD units, a part sits above its own lot's median on leakage,
-IDDQ and delay combined. Burn-in degradation raises all three, so downward deviations are not
-counted. This statistic was selected on development datasets that exclude the evaluation seed
-(evaluation/module_a_dev_study.py, reports/module_a_dev_study.json). Mahalanobis distance,
+z-scores of two measured quantities, in lot-MAD units:
+  * level:  the part's 0h/24h mean vs its lot's median;
+  * growth: log(v24 / v0), the relative change in the first 24 hours, vs its lot's median growth.
+Burn-in degradation raises all three parameters, so downward deviations are not counted. The statistic
+was selected on development datasets that exclude the evaluation seed and then checked on fresh ones
+(evaluation/module_a_dev_study.py, reports/module_a_dev_study_physics.json). Mahalanobis distance,
 Isolation Forest score and the earlier blended composite are still reported as diagnostics and
 used in explanations.
 """
@@ -42,6 +44,11 @@ class LotOutlierDetector:
     # Cold-start default only (in lot-MAD units); the operational threshold is chosen by cost
     # minimisation on out-of-fold validation predictions (see evaluation/thresholds.py).
     DEFAULT_THRESHOLD: float = 4.0
+    # Lot spread of the 24h log-growth is never taken below this (0.1 %, finer than any reading's resolution).
+    GROWTH_MAD_FLOOR: float = 1e-3
+    # Statistic of this instance. Class default = the score of models saved before growth was added, so that a
+    # saved bundle keeps giving exactly the scores its thresholds were chosen for; __init__ turns growth on.
+    use_growth_: bool = False
     PARAMETERS: Tuple[str, ...] = (
         "leakage_current_ua",
         "iddq_ma",
@@ -57,6 +64,7 @@ class LotOutlierDetector:
         self.threshold = threshold
         self.isolation_forest_contamination = isolation_forest_contamination
         self.random_state = random_state
+        self.use_growth_ = True
 
         self.covariance_estimator_: LedoitWolf | None = None
         self.isolation_forest_: IsolationForest | None = None
@@ -114,6 +122,18 @@ class LotOutlierDetector:
             stats[p] = {"value": (v0 + v24) / 2.0, "median": med, "mad": mad}
         return Z, Z0, stats
 
+    def _growth(self, piv: pd.DataFrame) -> Dict[str, Dict[str, np.ndarray]]:
+        """Relative change 0h -> 24h per parameter: log growth, its lot median and the robust z vs the own lot."""
+        out: Dict[str, Dict[str, np.ndarray]] = {}
+        for p in self.params_:
+            g = pd.Series(np.log(np.maximum(piv[f"{p}_24"].to_numpy(float), 1e-6)
+                                 / np.maximum(piv[f"{p}_0"].to_numpy(float), 1e-6)))
+            lot = piv["lot_id"].to_numpy()
+            med = g.groupby(lot).transform("median")
+            mad = (g - med).abs().groupby(lot).transform("median").clip(lower=self.GROWTH_MAD_FLOOR)
+            out[p] = {"growth": g.to_numpy(), "median": med.to_numpy(), "z": ((g - med) / mad).to_numpy()}
+        return out
+
     def fit(self, df: pd.DataFrame) -> LotOutlierDetector:
         """Fits Ledoit-Wolf covariance and Isolation Forest on lot-normalised (MAD-unit) training data."""
         self.params_ = available_params(df)
@@ -164,7 +184,11 @@ class LotOutlierDetector:
         blended = 0.35 * s_maha + 0.35 * s_univ + 0.15 * s_joint + 0.15 * s_iso
         composite = np.clip(np.maximum(blended, np.maximum(s_univ * 0.95, s_joint * 0.90)), 0.0, 1.0)
 
-        decision = np.sum(np.maximum(0.0, Z), axis=1)
+        # Exact additive decomposition of the decision score: contribution_p = max(0, level z) + max(0, growth z).
+        growth = self._growth(piv)
+        level_part = np.maximum(0.0, Z)
+        growth_part = np.column_stack([np.maximum(0.0, growth[p]["z"]) for p in self.params_]) * float(self.use_growth_)
+        decision = np.sum(level_part + growth_part, axis=1)
 
         out = pd.DataFrame(
             {
@@ -179,12 +203,14 @@ class LotOutlierDetector:
         )
         for p in self.PARAMETERS:  # parameters absent from the data are reported as NaN, never imputed
             if p not in self.params_:
-                for c in ("robust_z", "a_contrib", "a_value", "a_lot_median", "a_lot_mad"):
+                for c in ("robust_z", "a_contrib", "a_value", "a_lot_median", "a_lot_mad", "a_growth", "a_lot_growth", "a_growth_z"):
                     out[f"{c}_{p}"] = np.nan
         for j, p in enumerate(self.params_):
             out[f"robust_z_{p}"] = np.round(Z[:, j], 3)
-            # Exact additive decomposition of the decision score: contribution_p = max(0, z_p).
-            out[f"a_contrib_{p}"] = np.round(np.maximum(0.0, Z[:, j]), 4)
+            out[f"a_contrib_{p}"] = np.round(level_part[:, j] + growth_part[:, j], 4)
+            out[f"a_growth_{p}"] = np.round(np.expm1(growth[p]["growth"]), 5)
+            out[f"a_lot_growth_{p}"] = np.round(np.expm1(growth[p]["median"]), 5)
+            out[f"a_growth_z_{p}"] = np.round(growth[p]["z"], 3) if self.use_growth_ else np.nan
             out[f"a_value_{p}"] = np.round(lot_stats[p]["value"], 4)
             out[f"a_lot_median_{p}"] = np.round(lot_stats[p]["median"], 4)
             out[f"a_lot_mad_{p}"] = np.round(lot_stats[p]["mad"], 5)

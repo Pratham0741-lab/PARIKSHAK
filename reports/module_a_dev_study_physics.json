@@ -1,4 +1,195 @@
 {
+  "cost_check": {
+    "development": {
+      "level": {
+        "false_alarm_rate": 0.5673,
+        "flag_all_cost": 3591.0,
+        "recall": 0.854,
+        "weighted_cost": 3222.6667
+      },
+      "level_and_growth": {
+        "false_alarm_rate": 0.4385,
+        "flag_all_cost": 3591.0,
+        "recall": 0.8107,
+        "weighted_cost": 3128.0
+      }
+    },
+    "fresh": {
+      "level": {
+        "false_alarm_rate": 0.5971,
+        "flag_all_cost": 3599.3333,
+        "recall": 0.8711,
+        "weighted_cost": 3159.3333
+      },
+      "level_and_growth": {
+        "false_alarm_rate": 0.3244,
+        "flag_all_cost": 3599.3333,
+        "recall": 0.7797,
+        "weighted_cost": 2922.5
+      }
+    },
+    "per_seed": [
+      {
+        "false_alarm_rate": 0.3626,
+        "flag_all_cost": 3599.0,
+        "recall": 0.7581,
+        "score": "level",
+        "seed": 101,
+        "weighted_cost": 3245.0
+      },
+      {
+        "false_alarm_rate": 0.3854,
+        "flag_all_cost": 3599.0,
+        "recall": 0.788,
+        "score": "level_and_growth",
+        "seed": 101,
+        "weighted_cost": 3087.0
+      },
+      {
+        "false_alarm_rate": 0.7109,
+        "flag_all_cost": 3570.0,
+        "recall": 0.9023,
+        "score": "level",
+        "seed": 202,
+        "weighted_cost": 3378.0
+      },
+      {
+        "false_alarm_rate": 0.4289,
+        "flag_all_cost": 3570.0,
+        "recall": 0.793,
+        "score": "level_and_growth",
+        "seed": 202,
+        "weighted_cost": 3311.0
+      },
+      {
+        "false_alarm_rate": 0.6285,
+        "flag_all_cost": 3604.0,
+        "recall": 0.9015,
+        "score": "level",
+        "seed": 303,
+        "weighted_cost": 3045.0
+      },
+      {
+        "false_alarm_rate": 0.5011,
+        "flag_all_cost": 3604.0,
+        "recall": 0.851,
+        "score": "level_and_growth",
+        "seed": 303,
+        "weighted_cost": 2986.0
+      },
+      {
+        "false_alarm_rate": 0.6522,
+        "flag_all_cost": 3600.0,
+        "recall": 0.855,
+        "score": "level",
+        "seed": 707,
+        "weighted_cost": 3508.0
+      },
+      {
+        "false_alarm_rate": 0.2992,
+        "flag_all_cost": 3600.0,
+        "recall": 0.7525,
+        "score": "level_and_growth",
+        "seed": 707,
+        "weighted_cost": 3057.0
+      },
+      {
+        "false_alarm_rate": 0.6266,
+        "flag_all_cost": 3623.0,
+        "recall": 0.8859,
+        "score": "level",
+        "seed": 808,
+        "weighted_cost": 3130.0
+      },
+      {
+        "false_alarm_rate": 0.395,
+        "flag_all_cost": 3623.0,
+        "recall": 0.7984,
+        "score": "level_and_growth",
+        "seed": 808,
+        "weighted_cost": 2951.0
+      },
+      {
+        "false_alarm_rate": 0.5076,
+        "flag_all_cost": 3603.0,
+        "recall": 0.8539,
+        "score": "level",
+        "seed": 909,
+        "weighted_cost": 2989.0
+      },
+      {
+        "false_alarm_rate": 0.2204,
+        "flag_all_cost": 3603.0,
+        "recall": 0.7683,
+        "score": "level_and_growth",
+        "seed": 909,
+        "weighted_cost": 2634.0
+      },
+      {
+        "false_alarm_rate": 0.8506,
+        "flag_all_cost": 3547.0,
+        "recall": 0.9558,
+        "score": "level",
+        "seed": 1010,
+        "weighted_cost": 3417.0
+      },
+      {
+        "false_alarm_rate": 0.5255,
+        "flag_all_cost": 3547.0,
+        "recall": 0.8389,
+        "score": "level_and_growth",
+        "seed": 1010,
+        "weighted_cost": 3324.0
+      },
+      {
+        "false_alarm_rate": 0.3412,
+        "flag_all_cost": 3625.0,
+        "recall": 0.8053,
+        "score": "level",
+        "seed": 1111,
+        "weighted_cost": 2697.0
+      },
+      {
+        "false_alarm_rate": 0.2657,
+        "flag_all_cost": 3625.0,
+        "recall": 0.7787,
+        "score": "level_and_growth",
+        "seed": 1111,
+        "weighted_cost": 2623.0
+      },
+      {
+        "false_alarm_rate": 0.6045,
+        "flag_all_cost": 3598.0,
+        "recall": 0.8706,
+        "score": "level",
+        "seed": 1212,
+        "weighted_cost": 3215.0
+      },
+      {
+        "false_alarm_rate": 0.2407,
+        "flag_all_cost": 3598.0,
+        "recall": 0.7413,
+        "score": "level_and_growth",
+        "seed": 1212,
+        "weighted_cost": 2946.0
+      }
+    ],
+    "seeds": {
+      "development": [
+        101,
+        202,
+        303
+      ],
+      "fresh": [
+        707,
+        808,
+        909,
+        1010,
+        1111,
+        1212
+      ]
+    }
+  },
   "criterion": "mean ROC-AUC (defective vs normal) over development datasets",
   "dev_seeds": [
     101,
@@ -43,12 +234,26 @@
       "auc_SUBTLE_MULTIVARIATE": 0.9385,
       "auc_all": 0.762
     },
+    "sum_positive_growth_z": {
+      "auc_LATE_DRIFT": 0.5338,
+      "auc_LEVEL_OUTLIER": 0.494,
+      "auc_STEEP_DRIFT": 0.8338,
+      "auc_SUBTLE_MULTIVARIATE": 0.5066,
+      "auc_all": 0.6354
+    },
     "sum_positive_z": {
       "auc_LATE_DRIFT": 0.5315,
       "auc_LEVEL_OUTLIER": 0.9954,
       "auc_STEEP_DRIFT": 0.6926,
       "auc_SUBTLE_MULTIVARIATE": 0.9509,
       "auc_all": 0.7771
+    },
+    "sum_positive_z_and_growth_z": {
+      "auc_LATE_DRIFT": 0.5188,
+      "auc_LEVEL_OUTLIER": 0.9897,
+      "auc_STEEP_DRIFT": 0.826,
+      "auc_SUBTLE_MULTIVARIATE": 0.9261,
+      "auc_all": 0.8219
     },
     "sum_z_squared": {
       "auc_LATE_DRIFT": 0.4022,
@@ -58,5 +263,5 @@
       "auc_all": 0.7124
     }
   },
-  "selected": "sum_positive_z"
+  "selected": "sum_positive_z_and_growth_z"
 }

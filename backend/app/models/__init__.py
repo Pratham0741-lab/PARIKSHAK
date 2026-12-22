@@ -6,6 +6,7 @@ Exports all ORM entities and enum definitions.
 from backend.app.models.audit import AuditEvent
 from backend.app.models.base import Base
 from backend.app.models.component import Component, GroundTruthLabel
+from backend.app.models.inspector import InspectorAccount, InspectorSession
 from backend.app.models.lot import Lot, LotStatus
 from backend.app.models.prediction import ModelPrediction, ScreeningVerdict
 from backend.app.models.reading import BurnInReading
@@ -25,4 +26,6 @@ __all__ = [
     "ReviewDisposition",
     "ScreeningRun",
     "AuditEvent",
+    "InspectorAccount",
+    "InspectorSession",
 ]

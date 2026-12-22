@@ -93,6 +93,8 @@ export interface Part {
   reason: string;
   isFlagged: boolean;
   inspector?: string;
+  /** True when the inspector had signed in; false when the ID was only typed. */
+  inspectorVerified?: boolean;
   updatedAt?: string;
 }
 
@@ -151,7 +153,7 @@ export interface Explanation {
     score: number | null;
     threshold: number | null;
     flag: boolean;
-    contributions: { parameter: Param; robustZ: number | null; contribution: number | null; value: number | null; lotMedian: number | null }[];
+    contributions: { parameter: Param; robustZ: number | null; contribution: number | null; value: number | null; lotMedian: number | null; growth?: number | null; lotGrowth?: number | null; growthZ?: number | null }[];
     topContributor: string | null;
   };
   moduleB: {

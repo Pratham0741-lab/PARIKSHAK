@@ -22,7 +22,8 @@ class Settings(BaseSettings):
     APP_NAME: str = "ISRO-BurnIn-Screening"
     APP_ENV: str = "development"
     DEBUG: bool = True
-    SECRET_KEY: str = "isro_burnin_screening_secret_key_change_in_production_2026"
+    # An inspector signs in again after this many hours (backend/app/core/auth.py).
+    SESSION_HOURS: float = 12.0
 
     # PostgreSQL configuration
     POSTGRES_HOST: str = "localhost"
@@ -40,13 +41,6 @@ class Settings(BaseSettings):
     DB_MAX_OVERFLOW: int = 20
     DB_POOL_TIMEOUT: int = 30
     DB_ECHO: bool = False
-
-    # Redis configuration
-    REDIS_HOST: str = "localhost"
-    REDIS_PORT: int = 6379
-    REDIS_PASSWORD: Optional[str] = None
-    REDIS_DB: int = 0
-    REDIS_URL: Optional[str] = None
 
     # Synthetic Data Defaults
     DEFAULT_GENERATOR: str = "physics"  # physics | legacy (data_engine/physics_generator.py)
@@ -111,15 +105,6 @@ class Settings(BaseSettings):
             f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
             f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
         )
-
-    @computed_field
-    @property
-    def computed_redis_url(self) -> str:
-        """Returns the Redis connection URL."""
-        if self.REDIS_URL:
-            return self.REDIS_URL
-        auth = f":{self.REDIS_PASSWORD}@" if self.REDIS_PASSWORD else ""
-        return f"redis://{auth}{self.REDIS_HOST}:{self.REDIS_PORT}/{self.REDIS_DB}"
 
 
 @lru_cache

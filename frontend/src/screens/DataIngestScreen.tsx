@@ -4,6 +4,7 @@ import { useStore } from '../store/useStore';
 import { previewCsv, INGEST_HEADER } from '../lib/csvPreview';
 import { IngestResult, IngestSummary, PARAM_LABEL, Param } from '../data/types';
 import { Upload } from 'lucide-react';
+import { InspectorField } from '../components/ui/InspectorField';
 import { Button, EmptyState, ErrorState, Lead, More, int, plural } from '../components/ui/primitives';
 
 /**
@@ -14,7 +15,8 @@ import { Button, EmptyState, ErrorState, Lead, More, int, plural } from '../comp
  */
 export const DataIngestScreen: React.FC = () => {
   const navigate = useNavigate();
-  const { api, ingestCsv, setActiveLot, mode } = useStore();
+  const { api, ingestCsv, setActiveLot, mode, auth } = useStore();
+  const signedOut = auth.required && !auth.inspector;
   const [csv, setCsv] = useState('');
   const [fileName, setFileName] = useState('');
   const [lotNumber, setLotNumber] = useState('');
@@ -156,7 +158,8 @@ export const DataIngestScreen: React.FC = () => {
                 </label>
               )}
               <input value={lotNumber} onChange={e => setLotNumber(e.target.value)} placeholder={multiLot ? 'Prefix for the lot names (optional)' : 'Lot name (optional)'} aria-label={multiLot ? 'Prefix for the lot names' : 'Lot number'} className="field w-full" />
-              <Button variant="primary" className="w-full !py-3" onClick={commit} disabled={!v.ok || busy || (v.needsUnitConfirmation && !unitsConfirmed)}>{busy ? 'Screening…' : multiLot ? `Screen ${v.lots.length} lots` : 'Screen this lot'}</Button>
+              {signedOut && <InspectorField />}
+              <Button variant="primary" className="w-full !py-3" onClick={commit} disabled={!v.ok || busy || signedOut || (v.needsUnitConfirmation && !unitsConfirmed)}>{busy ? 'Screening…' : multiLot ? `Screen ${v.lots.length} lots` : 'Screen this lot'}</Button>
               <button className="link font-semibold" onClick={reset}>Choose another file</button>
               {error && <ErrorState message={error} />}
             </div>

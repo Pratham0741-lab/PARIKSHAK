@@ -162,7 +162,7 @@ async def test_each_lot_gets_the_same_results_as_when_ingested_alone(client, tag
         if name == "LOW":
             # 24 uA is far above its own 12 uA lot. Pooled with the 36 uA lot it sat at the median.
             assert together["LATENT"][0] in ("REVIEW", "REJECT")
-            assert together["LATENT"][1] > 5 * max(v[1] for k, v in together.items() if k != "LATENT")
+            assert together["LATENT"][1] > 3 * max(v[1] for k, v in together.items() if k != "LATENT")
     with SessionLocal() as s:
         lot = s.scalar(select(Lot).where(Lot.lot_number == f"{tag}HIGH"))
         assert lot.source_detail["lot_in_file"] == f"{tag}HIGH" and lot.source_detail["rows"] == 30

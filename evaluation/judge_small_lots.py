@@ -14,11 +14,13 @@ For every path: flag rate and FN-weighted cost on the TEST parts vs the cost of 
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from joblib import Parallel, delayed
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -61,6 +63,19 @@ def _sum(rows):
     return tot
 
 
+def _one_lot(i: int, tr: pd.DataFrame, te: pd.DataFrame, pretrained, cost, primary):
+    """Train on one unlabelled lot, score every path on the next one."""
+    t = read_table(wide(tr, (0, 24, 96, 168)))
+    truth = te.drop_duplicates("component_id").set_index("component_id")["ground_truth_flag"].astype(bool)
+    test = wide(te, (0, 24))
+    jm, _, _ = judge.train(t, f"lot{i}.csv", cost, pretrained=pretrained)
+    d = t.df[~t.df["insufficient_data"]].drop(columns=["insufficient_data"])
+    d, _ = judge.training_labels(d, t.params, False)
+    cal, _ = judge._calibrated(pretrained, d, judge.truth_frame(d, t.params, d), primary, cost, 42, None)
+    models = {judge.PATH_CALIBRATED: cal, judge.PATH_PRETRAINED: pretrained, "chosen": jm.model}
+    return jm.info["path"], {k: _score(m, test, truth, cost, primary) for k, m in models.items()}
+
+
 def main() -> int:
     import argparse
 
@@ -98,23 +113,11 @@ def main() -> int:
     # ---- 20 fresh single-lot files
     fresh = PhysicsBurnInGenerator(num_lots=20, components_per_lot=100, random_seed=seed).generate_dataset()
     lots = sorted(fresh["lot_id"].unique())
-    rows = {judge.PATH_CALIBRATED: [], judge.PATH_PRETRAINED: [], "chosen": []}
-    chosen_paths = []
-    for i, lot in enumerate(lots):
-        tr = fresh[fresh["lot_id"] == lot]
-        te = fresh[fresh["lot_id"] == lots[(i + 1) % len(lots)]]
-        t = read_table(wide(tr, (0, 24, 96, 168)))
-        truth = te.drop_duplicates("component_id").set_index("component_id")["ground_truth_flag"].astype(bool)
-        test = wide(te, (0, 24))
-        jm, _, _ = judge.train(t, f"lot{i}.csv", cost, pretrained=pretrained)
-        chosen_paths.append(jm.info["path"])
-        d = t.df[~t.df["insufficient_data"]].drop(columns=["insufficient_data"])
-        d, _ = judge.training_labels(d, t.params, False)
-        cal, _ = judge._calibrated(pretrained, d, judge.truth_frame(d, t.params, d), primary, cost, 42, None)
-        rows[judge.PATH_CALIBRATED].append(_score(cal, test, truth, cost, primary))
-        rows[judge.PATH_PRETRAINED].append(_score(pretrained, test, truth, cost, primary))
-        rows["chosen"].append(_score(jm.model, test, truth, cost, primary))
-        print(f"lot {i:2d}: chosen {jm.info['path']}", flush=True)
+    done = Parallel(n_jobs=max(1, (os.cpu_count() or 2) // 3))(
+        delayed(_one_lot)(i, fresh[fresh["lot_id"] == lot], fresh[fresh["lot_id"] == lots[(i + 1) % len(lots)]],
+                          pretrained, cost, primary) for i, lot in enumerate(lots))
+    chosen_paths = [path for path, _ in done]
+    rows = {k: [r[k] for _, r in done] for k in (judge.PATH_CALIBRATED, judge.PATH_PRETRAINED, "chosen")}
     out["fresh_20_single_lots"] = {"seed": seed, "chosen_path_counts": pd.Series(chosen_paths).value_counts().to_dict(),
                                    "totals": {k: _sum(v) for k, v in rows.items()}}
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict
@@ -96,7 +97,9 @@ def evaluate(cfg: Dict[str, Any] | None = None, include_train: bool = True, out_
     cfg = {**default_config(), **(cfg or {})}
     df = generate(cfg)
     truth = extract_truth(df)
-    cf = cross_fit_predict(df, model_factory(cfg), n_splits=cfg["n_splits"], seed=cfg["seed"])
+    # Folds run in parallel processes; the result does not depend on how many (every fit is seeded, single-threaded).
+    cf = cross_fit_predict(df, model_factory(cfg), n_splits=cfg["n_splits"], seed=cfg["seed"],
+                           n_jobs=min(cfg["n_splits"], max(1, (os.cpu_count() or 1) - 1)))
 
     results: Dict[str, Any] = {
         "config": cfg,

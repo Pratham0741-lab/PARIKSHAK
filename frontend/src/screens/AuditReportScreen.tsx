@@ -7,7 +7,7 @@ import { shortId } from '../lib/heat';
 import { lotCsv } from '../lib/exportCsv';
 
 export const AuditReportScreen: React.FC = () => {
-  const { parts, predictions, activeLot, auditEvents, inspector, config, api } = useStore();
+  const { parts, predictions, activeLot, auditEvents, inspector, auth, config, api } = useStore();
   const param = lotParam(activeLot);
   const [docHash, setDocHash] = useState<string>('computing…');
 
@@ -89,7 +89,7 @@ export const AuditReportScreen: React.FC = () => {
         </div>
 
         <div className="mt-12 grid grid-cols-3 gap-8 text-sm">
-          {[['Inspector ID', inspector], ['Signature', ''], ['Date', '']].map(([k, v]) => <div key={k}><div className="h-7 border-b border-ink font-semibold">{v}</div><div className="mt-1 text-muted">{k}</div></div>)}
+          {[['Inspector ID', auth.inspector?.badge_id ?? (auth.required ? '' : inspector)], ['Signature', ''], ['Date', '']].map(([k, v]) => <div key={k}><div className="h-7 border-b border-ink font-semibold">{v}</div><div className="mt-1 text-muted">{k}</div></div>)}
         </div>
         <p className="mt-10 break-all text-xs text-muted">SHA-256 of the CSV export: {docHash}</p>
       </article>

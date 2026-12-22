@@ -395,10 +395,35 @@ On these files judge mode does **not** beat flagging every part. At 20:1 cost, w
 - `GET /metrics/*` took 2.2 to 2.5 s per request because it built ORM objects for every part and reading. It now reads only
   the columns it uses: 0.3 to 0.7 s. The responses were compared before and after and are identical.
 - Failed requests now show the server's explanation instead of only the HTTP status.
-- Known: in judge mode a point forecast can lie outside its own 90% range, because the two come from separate models.
+- Known: a point forecast can lie outside its own 90% range, because the two come from separate models (fixed below).
+
+## Fewer false alarms, sign-in, CI (2026-12-22)
+- **Module A also scores early growth** (`log(v24/v0)` against the lot), chosen on development seeds. On the published
+  held-out dataset (seed 42, never used for a choice):
+
+  | | Before | After |
+  |---|---|---|
+  | Good parts flagged | 54.7% (1,959 of 3,580) | 37.1% (1,329) |
+  | Recall | 86.4% (363 of 420) | 79.0% (332) |
+  | Precision | 15.6% | 20.0% |
+  | F2 | 45.4% | 49.7% |
+  | Weighted cost at 20:1 (flag all: 3,580) | 3,099 | 3,089 |
+
+  This is a trade, not a free gain: a third fewer false alarms for 31 more missed defects, at about the same cost.
+  Late-drift parts lose the most (catch rate 59.7% to 38.9%); most of the earlier catches were a side effect of flagging
+  over half of all parts. On nine other seeds the mean cost fell by 3% (development) and 7% (fresh). On the legacy
+  generator the cost rose from 718 to 832 (flag all: 904).
+- **Judge mode on small files** uses the pretrained thresholds instead of calibrating on a handful of parts. Over 20
+  single-lot files per seed, the cost is below flag-all on all three seeds, one of them unseen
+  (`reports/judge_small_lots*.json`).
+- **Inspector sign-in** with badge and PIN, on once the first account exists (`backend/app/core/auth.py`,
+  `scripts/inspectors.py`, `tests/test_auth.py`). Checked in a browser: wrong PIN, sign-in, decision, reload, sign-out, adding lots.
+- The 90% range now always contains its point forecast.
+- CI in `.github/workflows/ci.yml`, a demo script in `docs/DEMO.md`. The evaluation runs its folds in parallel; the
+  numbers are byte-identical to a sequential run, and the Linux container reproduces the ones made on Windows.
 
 ## Still open
-- Judge mode on small unlabelled files is not cost-effective at 20:1; it needs more lots or labels.
 - Latent parts with no 24h signal cannot be caught from 0h/24h readings, by construction of the data.
 - Held-out precision is low at the 20:1 cost ratio (see the evaluation report). The data is synthetic throughout.
-- There is no user authentication; the inspector ID is self-declared.
+- Sign-in covers writing only; reading is open and the API has no TLS of its own.
+- The CI workflow has not run on GitHub yet.

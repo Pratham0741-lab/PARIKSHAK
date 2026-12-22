@@ -2,7 +2,8 @@
  * Judge mode client (backend only: training, prediction and scoring all run server-side in
  * ml_engine/judge.py and evaluation/score.py). Values are displayed as returned; nothing is computed here.
  */
-import { DEFAULT_API_URL } from './api';
+import { authHeader } from './auth';
+import { DEFAULT_API_URL } from './config';
 
 export interface Detection {
   n: number; tp: number; fp: number; fn: number; tn: number;
@@ -35,7 +36,7 @@ export interface BundleInfo {
 }
 export interface JudgeJob { id: string; state: 'running' | 'done' | 'failed'; message: string; file: string; model?: JudgeModelInfo }
 export interface Explanation {
-  module_a: { score: number | null; threshold: number | null; flag: boolean; top_parameter: string; robust_z: number | null; value_0_24h_mean: number | null; lot_median: number | null };
+  module_a: { score: number | null; threshold: number | null; flag: boolean; top_parameter: string; robust_z: number | null; value_0_24h_mean: number | null; lot_median: number | null; growth?: number | null; lot_median_growth?: number | null; growth_z?: number | null };
   module_b: { score: number | null; k: number | null; flag: boolean; top_parameter: string; predicted_rate: number | null; safety_slope: number | null };
   static_limit: { observed_breach: boolean; forecast_breach: boolean };
 }
@@ -49,7 +50,8 @@ export interface JudgePrediction {
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${DEFAULT_API_URL}/judge${path}`, { ...init, headers: { 'Content-Type': 'application/json' } });
+  const res = await fetch(`${DEFAULT_API_URL}/judge${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...authHeader() } });
+  if (res.status === 401) throw new Error('Sign in with your badge and PIN first (top right).');
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try { detail = JSON.stringify((await res.json()).detail); } catch { /* no body */ }
@@ -74,7 +76,7 @@ export const judgeApi = {
     return { blob: await res.blob(), name };
   },
   importBundle: async (file: File): Promise<BundleInfo> => {
-    const res = await fetch(`${DEFAULT_API_URL}/model/import`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } });
+    const res = await fetch(`${DEFAULT_API_URL}/model/import`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream', ...authHeader() } });
     const body = await res.json();
     if (!res.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `HTTP ${res.status}`);
     return body as BundleInfo;
