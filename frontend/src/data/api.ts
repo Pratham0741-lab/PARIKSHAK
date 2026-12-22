@@ -11,7 +11,7 @@
  */
 
 import {
-  ApiMode, AuditEvent, BenchmarkMetrics, CostCurve, Decision, Explanation, IngestOptions, IngestResult, IngestSummary, Lot,
+  ApiMode, AuditEvent, BenchmarkMetrics, CostCurve, Decision, Explanation, IngestOptions, IngestResult, IngestScreening, IngestSummary, Lot,
   PARAMS, Param, Part, PartStatus, Prediction, Reading, SystemConfig, Verdict,
 } from './types';
 import { OfflineDemoApi } from './offlineDemo';
@@ -64,13 +64,13 @@ const STATUS_TO_DISPOSITION: Record<PartStatus, string> = { Accept: 'ACCEPTED', 
 const VERDICT_TO_STATUS: Record<Verdict, PartStatus> = { PASS: 'Accept', REVIEW: 'Review', REJECT: 'Reject' };
 
 const REASON_TEXT: Record<string, string> = {
-  RULE_STATIC_LIMIT: 'Observed reading exceeds datasheet limit',
-  RULE_PRED_LIMIT: '168h forecast reaches datasheet limit',
-  RULE_BOTH_MODULES: 'Lot outlier and drift above safety slope',
-  RULE_MODULE_A: 'Lot outlier (Module A)',
-  RULE_MODULE_B: 'Drift above lot safety slope (Module B)',
-  RULE_NOMINAL: 'Within lot envelope and safety slope',
-  INSUFFICIENT_DATA: 'Insufficient data (missing 0h/24h reading)',
+  RULE_STATIC_LIMIT: 'Over the datasheet limit',
+  RULE_PRED_LIMIT: 'Forecast to reach the datasheet limit',
+  RULE_BOTH_MODULES: 'Unlike its lot, and drifting',
+  RULE_MODULE_A: 'Unlike its lot',
+  RULE_MODULE_B: 'Drifting faster than its lot',
+  RULE_NOMINAL: 'Behaves like its lot',
+  INSUFFICIENT_DATA: 'Missing a 0 h or 24 h reading',
 };
 
 export function reasonFromVerdict(reason: string | null | undefined): string {
@@ -239,6 +239,21 @@ export function mapIngestSummary(v: Json): IngestSummary {
     units: v.units ?? {},
     needsUnitConfirmation: !!v.needs_unit_confirmation,
     nLotsInFile: v.n_lots_in_file ?? 0,
+    lots: (v.lots ?? []).map((l: Json) => ({
+      name: l.lot, partsAccepted: l.parts_accepted, rowsRejected: l.rows_rejected, insufficientDataParts: l.insufficient_data_parts,
+    })),
+  };
+}
+
+function mapScreening(s: Json): IngestScreening {
+  return { nScreened: s.n_screened, nInsufficientData: s.n_insufficient_data, verdicts: s.verdicts, warning: s.warning ?? null };
+}
+
+export function mapIngestResult(r: Json): IngestResult {
+  return {
+    lotId: r.lot_id, lotNumber: r.lot_number, validation: mapIngestSummary(r.validation),
+    screening: r.screening ? mapScreening(r.screening) : null,
+    lots: (r.lots ?? []).map((l: Json) => ({ lotId: l.lot_id, lotNumber: l.lot_number, screening: mapScreening(l.screening) })),
   };
 }
 
@@ -269,7 +284,9 @@ export class HttpApi implements ParikshakApi {
       } catch {
         /* no body */
       }
-      throw new ApiError(res.status, `${init?.method ?? 'GET'} ${path} failed with HTTP ${res.status}`, detail);
+      // The server says what is wrong in words when it can; show that, not only a status code.
+      const words = typeof detail === 'string' ? detail : (detail as { message?: string } | undefined)?.message;
+      throw new ApiError(res.status, words ? `${words[0].toUpperCase()}${words.slice(1)}.` : `${init?.method ?? 'GET'} ${path} failed with HTTP ${res.status}`, detail);
     }
     return (await res.json()) as T;
   }
@@ -380,13 +397,10 @@ export class HttpApi implements ParikshakApi {
           body: JSON.stringify({ csv, lot_number: lotNumber || undefined, actor: actor ?? 'QA Inspector',
             filename: opts.filename, units_confirmed: !!opts.unitsConfirmed }),
         });
-      return {
-        lotId: r.lot_id, lotNumber: r.lot_number, validation: mapIngestSummary(r.validation),
-        screening: r.screening ? { nScreened: r.screening.n_screened, nInsufficientData: r.screening.n_insufficient_data, verdicts: r.screening.verdicts, warning: r.screening.warning ?? null } : null,
-      };
+      return mapIngestResult(r);
     } catch (e) {
       if (e instanceof ApiError && e.status === 422 && e.detail && typeof e.detail === 'object') {
-        return { lotId: null, lotNumber: null, validation: mapIngestSummary(e.detail as Json), screening: null };
+        return { lotId: null, lotNumber: null, validation: mapIngestSummary(e.detail as Json), screening: null, lots: [] };
       }
       throw e;
     }

@@ -6,7 +6,7 @@ forecasts, conformal prediction intervals, per-part explanations (TreeSHAP + lot
 held-out metrics all come from the backend (`src/data/api.ts`, `HttpApi`). The frontend contains no
 ground-truth labels.
 
-**Offline demo mode** (top bar → Source, or `VITE_API_MODE=offline`) generates a seeded synthetic lot
+**Offline demo mode** (status menu at the top right → Data source, or `VITE_API_MODE=offline`) generates a seeded synthetic lot
 and screens it with simple, documented client rules on 0h/24h readings (`src/data/offlineDemo.ts`).
 It is labelled in the UI, is not the ML model, and provides no intervals, contributions or metrics.
 
@@ -33,82 +33,59 @@ as a build argument.
 
 ---
 
-## 2. Design System & Tokens
+## 2. Design
 
-Character: dense, exact, unfashionable in a confident way, like instrument or test-engineering software (Keysight/NI, Grafana, Bloomberg Terminal).
+One screen says one thing: a sentence as the headline, one picture or table under it, and the detail folded away until
+it is asked for (`More` in `src/components/ui/primitives.tsx`).
 
-- **Surfaces**:
-  * Workspace: `#FFFFFF`
-  * Panels: `#F1F3F4`
-  * Hairline borders: `#C9CED2`
-  * Top rail: `#1C2328`
-  * Page background: `#D9DCDE`
-- **Semantic Status Colors**:
-  * Reject: `#D63A2F`
-  * Review: `#E0A100`
-  * Accept: `#2E7D4F`
-- **Zero Decorative Accent Colors**: Neutral grey for normal traces (`#B0B7BC`), saturated colour only for selected or flagged parts.
-- **Corner Radius**: 2px across all components. Zero box shadows (`box-shadow: none`).
-- **Typography**: IBM Plex Sans for UI, IBM Plex Mono for all data, IDs, tabular numerals, and axes.
-- **Spacing**: 4px grid, 28px table rows with sticky headers.
+- **The heat scale** is the one decorative colour. It runs from the lot's normal level (cool) to the datasheet limit
+  (hot), and is the same in the lot picture, the part chart and the small bars in the review table (`src/lib/heat.ts`).
+- Any other colour means a verdict: green pass, amber review, red reject. The rest is ink on a cool white.
+- **Type** is Archivo, bundled through npm, so the UI looks the same without an internet connection.
+- Reasons are written in plain words, built only from the model's own outputs (`src/lib/plain.ts`).
+
+Colours are CSS variables in `src/tokens.css`, exposed to Tailwind in `tailwind.config.js`. Motion stops when the
+system asks for reduced motion.
 
 ---
 
-## 3. Keyboard Shortcuts
+## 3. Keyboard shortcuts
 
-Designed for test-bench keyboard efficiency:
-- `J` / `K`: Navigate down / up parts in tables and lists
-- `A`: Accept selected part(s)
-- `R`: Escalate selected part(s) to QA Review
-- `X`: Reject / quarantine selected part(s)
-- `/`: Focus search input
-- `?`: Open keyboard shortcuts dialog
-- `Esc`: Close open modal / dialog
+- `J` / `K`: next / previous part
+- `A` / `R` / `X`: open the decision dialog as Accept / Review / Reject (a comment is always required)
+- `/`: focus the search box
+- `?`: list the shortcuts
+- `Esc`: close a dialog
 
 ---
 
-## 4. Data Layer Contract & Architecture
+## 4. Data layer
 
-All display data is dynamically generated or computed—zero hardcoded part IDs or measurements exist in UI components.
+Screens read everything through the `ParikshakApi` interface in `src/data/api.ts`. It has two implementations:
 
-### Interfaces (`src/data/types.ts`)
-- `Lot`: Wafer batch metadata, static limits, and safety slope thresholds.
-- `Part`: Serial number, 0h/24h/96h/168h parameter telemetry, slope, status.
-- `Prediction`: 168h forecast, residual, confidence intervals, anomaly scores, SHAP contributions.
-- `Decision`: Inspector override log with timestamp, previous/new status, and mandatory rationale.
-- `AuditEvent`: Immutable audit trail of report generations, ingest checks, and model runs.
+- `HttpApi`: the FastAPI backend (default). `mapPart`, `mapIngestResult` and similar functions turn responses into the
+  types in `src/data/types.ts`.
+- `OfflineDemoApi` (`src/data/offlineDemo.ts`): the labelled in-browser demo described above.
 
-### Swapping In a Real Backend
-
-All components consume data through the `ParikshakApiInterface` (`src/data/api.ts`):
-
-```typescript
-export interface ParikshakApiInterface {
-  getLots(): Promise<Lot[]>;
-  getLot(id: string): Promise<Lot | null>;
-  getParts(lotId: string): Promise<Part[]>;
-  getPredictions(lotId: string): Promise<Record<string, Prediction>>;
-  submitDecision(decision: Decision): Promise<void>;
-  submitBulkDecisions(decisions: Decision[]): Promise<void>;
-  getAuditLog(lotId?: string): Promise<AuditEvent[]>;
-  ingestCsv(csvContent: string, columnMapping?: Record<string, string>): Promise<IngestValidationResult>;
-}
-```
-
-To connect to a live REST or GraphQL backend:
-1. Implement `ParikshakApiInterface` in `src/data/httpApi.ts` using `fetch` or `axios` connecting to your FastAPI / Flask / Express backend.
-2. In `src/data/api.ts`, replace `export const api = new MockParikshakApi();` with `export const api = new HttpParikshakApi('https://api.your-domain.isro.gov.in/v1');`.
-3. The UI components, state stores, charts, and audit views will function identically without any code changes.
+`src/data/judgeApi.ts` and `src/data/modelApi.ts` cover judge mode and the model report / model bundles. State lives
+in one Zustand store, `src/store/useStore.ts`.
 
 ---
 
-## 5. Screen Inventory
+## 5. Screens
 
-1. **Drift Predictor (Hero, `/drift`)**: Virtualized list, D3 multi-trace canvas/SVG plot with log/linear scales, dynamic callouts, 95% confidence intervals, safety slope reference, and inspector panel.
-2. **Lot Overview (`/lots`)**: Table-first layout with 168h histogram, plain-text summary counts (no cards), sortable filterable virtualized table.
-3. **Data Ingest (`/ingest`)**: Real CSV upload and validation using PapaParse, column mapping, split view of raw rows, parsed rows, and error list.
-4. **Dynamic Outlier Detection (`/outliers`)**: Log-scale histogram with rug plot, MAD range, method comparison (Z-score, Isolation Forest, Mahalanobis), and live sensitivity slider.
-5. **Component Detail & Explainability (`/components`)**: Mini trajectory, signed SHAP feature attribution bars, lab-note QA justification in mono, similar-parts nearest neighbors.
-6. **Decision Queue (`/decisions`)**: Multi-select dense table of flagged components, bulk action bar, inspector override with validated reason.
-7. **Model Performance (`/model`)**: Plain labeled numbers, confusion matrix with visually emphasized false negative escape cell, interactive recall vs. threshold curve, predicted-vs-actual scatter.
-8. **Audit Report (`/reports`)**: A4-proportioned document preview, real SHA-256 document hash via Web Crypto API, printable PDF stylesheet, CSV export, tabbed chronological audit log.
+| Route | Menu | What it shows |
+|---|---|---|
+| `/` | Lot | How many parts should not fly, every part as a dot on the heat scale, "Run burn-in" from 0 to 168 h |
+| `/lot` | Lot | The lot in numbers: median and MAD per interval, outlier threshold what-if |
+| `/part`, `/part/:id` | Lot | One part: readings, forecast and range, three checks, the maths behind them, the decision |
+| `/review` | Review | Flagged parts, worst first, with bulk decisions |
+| `/trends` | All lots | Every lot side by side, which ones are out of line, table of lots |
+| `/model` | Proof | Results on unseen lots: caught, missed and wrongly flagged parts, forecast error, cost, recompute check |
+| `/judge` | Proof | Judge mode: train on a file, predict another, score against the truth |
+| `/ingest` | Add lot | CSV check, unit confirmation, storing and screening one or more lots |
+| `/reports` | Report | Printable report with the SHA-256 of its CSV export, audit log |
+
+The line at the bottom of every screen says where its data comes from and under which test conditions it was measured.
+Older paths (`/lots`, `/outliers`, `/drift`, `/components`, `/decisions`) redirect to the matching screen.
+`node scripts/screenshots.mjs` checks every screen against a fresh API read.

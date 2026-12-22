@@ -2,17 +2,19 @@ import React, { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useStore } from '../store/useStore';
 import { previewCsv, INGEST_HEADER } from '../lib/csvPreview';
-import { IngestResult, IngestSummary } from '../data/types';
-import { UploadCloud, CheckCircle2, AlertTriangle, XCircle, FileText } from 'lucide-react';
+import { IngestResult, IngestSummary, PARAM_LABEL, Param } from '../data/types';
+import { Upload } from 'lucide-react';
+import { Button, EmptyState, ErrorState, Lead, More, int, plural } from '../components/ui/primitives';
 
 /**
  * CSV ingest. Validation and imputation rules are the backend's (single implementation):
  * missing cells are imputed with the lot median and flagged (never 0), duplicates and bad rows are
- * rejected, and the stored lot is screened through Modules A and B.
+ * rejected, and the stored lot is screened through Modules A and B. A file with several lots is stored
+ * and screened as that many lots, because every statistic is relative to a part's own lot.
  */
 export const DataIngestScreen: React.FC = () => {
   const navigate = useNavigate();
-  const { api, ingestCsv, mode } = useStore();
+  const { api, ingestCsv, setActiveLot, mode } = useStore();
   const [csv, setCsv] = useState('');
   const [fileName, setFileName] = useState('');
   const [lotNumber, setLotNumber] = useState('');
@@ -76,134 +78,119 @@ export const DataIngestScreen: React.FC = () => {
     const end = csv.indexOf('\n', start);
     return csv.slice(start, end < 0 ? undefined : end).replace(/\r$/, '');
   };
-  const unitList = validation ? Object.entries(validation.units) : [];
+  const openLot = async (lotId: string) => {
+    await setActiveLot(lotId);
+    navigate('/');
+  };
+  const verdictText = (x: Record<string, number>) => [['REJECT', 'reject'], ['REVIEW', 'review'], ['PASS', 'pass']].map(([k, w]) => `${x[k] ?? 0} ${w}`).join(', ');
   const v = validation;
-  const check = (ok: boolean, text: string) => (
-    <div className={`flex items-center gap-2 ${ok ? 'text-accept' : 'text-reject'}`}>{ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}<span>{text}</span></div>
+  const multiLot = !!v && v.lots.length > 1;
+  const done = result?.lotId && result.screening ? result : null;
+  const reset = () => { setCsv(''); setFileName(''); setLotNumber(''); setValidation(null); setResult(null); setError(null); setSelectedRow(null); };
+
+  if (mode === 'offline') return <div className="wrap" data-testid="ingest"><EmptyState title="Adding a lot needs the backend" reason="Files are checked, stored and screened on the server. Switch the data source to the backend." /></div>;
+
+  if (done) return (
+    <div className="wrap rise pb-14" data-testid="ingest">
+      <Lead title={done.lots.length > 1 ? `${int(done.lots.length)} lots screened.` : `${done.lotNumber} is screened.`}
+        action={<><Button onClick={reset}>Add another</Button>{done.lots.length <= 1 && <Button variant="primary" onClick={() => navigate('/')}>Open lot</Button>}</>}>
+        {plural(done.screening!.nScreened, 'part')}: {verdictText(done.screening!.verdicts)}.
+      </Lead>
+      {done.screening!.warning && <p className="mb-6 rounded-md bg-review-bg px-4 py-3 text-review" role="status">{done.screening!.warning}</p>}
+      {done.lots.length > 1 && (
+        <ul className="border-t border-ink" data-testid="ingested-lots">{done.lots.map(l => (
+          <li key={l.lotId} className="flex flex-wrap items-baseline justify-between gap-x-6 border-b border-line py-3">
+            <button className="link break-all text-left text-lg font-semibold" onClick={() => openLot(l.lotId)}>{l.lotNumber}</button><span className="tabular-nums text-muted">{verdictText(l.screening.verdicts)}</span>
+          </li>))}</ul>
+      )}
+    </div>
   );
 
+  const notes = v ? [
+    v.missingColumns.length > 0 && `Missing columns: ${v.missingColumns.join(', ')}.`,
+    v.rowsRejected > 0 && `${plural(v.rowsRejected, 'row')} left out${v.duplicatePartIds ? `, ${v.duplicatePartIds} for a repeated part ID` : ''}.`,
+    v.nonNumericCells > 0 && `${plural(v.nonNumericCells, 'cell')} not a usable number, treated as missing.`,
+    v.imputedCells > 0 && `${plural(v.imputedCells, 'missing value')} shown as the lot median, and marked.`,
+    v.insufficientDataParts > 0 && `${plural(v.insufficientDataParts, 'part')} without enough early readings: ${v.insufficientDataParts === 1 ? 'goes' : 'go'} to review, no score.`,
+  ].filter((x): x is string => !!x) : [];
+
   return (
-    <div className="space-y-5 max-w-[1500px] text-sm" data-testid="ingest">
-      <div className="flex items-center justify-between">
-        <p className="text-muted">New lot from CSV: validated and imputed by the backend (never zero-filled), then screened through Modules A and B.</p>
-        <button onClick={loadExample} disabled={mode === 'offline'} className="rounded-lg bg-workspace border border-hairline px-3 py-1.5 text-main hover:bg-panel flex items-center gap-1.5 disabled:opacity-40">
-          <FileText size={14} /> Load example CSV (seeded generator)
-        </button>
-      </div>
-      {mode === 'offline' && <div className="rounded-lg px-4 py-2 bg-review-bg text-review">Ingest needs the backend (validation, storage and screening happen there). Switch data source to Backend.</div>}
+    <div className="wrap pb-14" data-testid="ingest">
+      <Lead title={!v ? 'Add a lot.' : !v.ok ? 'This file can\'t be screened yet.' : multiLot ? `${plural(v.lots.length, 'lot')} ready to screen.` : `${plural(v.partsAccepted, 'part')} ready to screen.`}>
+        {!v ? 'One CSV, with readings at 0 and 24 hours. Column names and units are worked out for you.' : fileName}
+      </Lead>
+      <input type="file" ref={fileRef} accept=".csv,text/csv" className="hidden" aria-label="CSV file" onChange={e => { if (e.target.files?.[0]) readFile(e.target.files[0]); e.target.value = ''; }} />
 
-      <div className="flex gap-5">
-        <div onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]); }}
-          onClick={() => fileRef.current?.click()}
-          role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') fileRef.current?.click(); }} aria-label="Upload CSV"
-          className="flex-1 rounded-card border-2 border-dashed border-hairline hover:border-navy cursor-pointer flex flex-col items-center justify-center p-6 bg-workspace min-h-[200px] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan">
-          <input type="file" ref={fileRef} accept=".csv,text/csv" className="hidden" onChange={e => e.target.files?.[0] && readFile(e.target.files[0])} />
-          <UploadCloud size={30} className="text-navy mb-2" />
-          <span className="font-semibold text-md text-main">Drop CSV here or click to browse</span>
-          <span className="text-xs text-muted mt-2 text-center break-all max-w-[720px]">Required: a part ID and leakage, IDDQ and delay at 0h and 24h. Optional: 96h, 168h, lot, temperature, unit.<br />
-            Wide, long or tidy layout; headers matched case-insensitively and fuzzily (Iddq_0h, I_0, T0, "leakage (nA) 24h"); units nA/uA/mA, ps/ns converted.<br />{INGEST_HEADER.join(',')}</span>
-          {fileName && <span className="mt-2 text-muted">File: <strong className="text-main">{fileName}</strong></span>}
-        </div>
-
-        <div className="w-[400px] rounded-card border border-hairline p-4 bg-workspace flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between pb-2 border-b border-hairline mb-2">
-              <span className="text-card font-semibold">Backend validation</span>
-              {v && <span className={v.ok ? 'text-accept' : 'text-reject'}>{v.issues.length} issues</span>}
+      {!v ? (
+        <>
+          <button onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]); }} onClick={() => fileRef.current?.click()} aria-label="Upload CSV"
+            className="flex min-h-[min(44vh,380px)] w-full flex-col items-center justify-center gap-4 rounded-md border-2 border-dashed border-dim bg-surface p-8 transition-colors hover:border-ink">
+            <Upload size={34} strokeWidth={1.75} aria-hidden /><span className="heading">{csv && !error ? 'Reading the file…' : 'Drop a CSV here, or click to choose one'}</span>
+          </button>
+          <div className="mt-5"><button onClick={loadExample} className="link font-semibold">Try it with an example file</button></div>
+          {error && <div className="mt-5"><ErrorState message={error} /></div>}
+          <div className="mt-8"><More title="What the file can look like">
+            <div className="max-w-[72ch] space-y-3 text-muted">
+              <p>It needs a part ID and at least one of leakage, IDDQ or delay at 0 h and 24 h. Readings at 96 h and 168 h, lot, temperature and unit are optional.</p>
+              <p>One row per part, or one row per reading. Headers can vary (Iddq_0h, I_0, T0, "leakage (nA) 24h"), and nA, mA and ps are converted.</p>
+              <p>A file with several lots is stored and screened lot by lot.</p>
+              <p className="break-all text-sm">Full header: {INGEST_HEADER.join(', ')}</p>
             </div>
-            {v ? (
-              <div className="space-y-1">
-                {check(v.missingColumns.length === 0, v.missingColumns.length ? `Missing columns: ${v.missingColumns.join(', ')}` : 'All required columns present')}
-                {check(true, `${v.rowsTotal} rows, ${v.partsAccepted} parts accepted`)}
-                {check(v.rowsRejected === 0, `${v.rowsRejected} rows rejected (${v.duplicatePartIds} duplicate IDs)`)}
-                {check(v.nonNumericCells === 0, `${v.nonNumericCells} non-numeric/negative cells (treated as missing)`)}
-                {check(v.imputedCells === 0, `${v.imputedCells} cells imputed with lot median (flagged, display only)`)}
-                {check(v.insufficientDataParts === 0, `${v.insufficientDataParts} parts with insufficient 0h/24h data → REVIEW, no model score`)}
-                {v.layout && <div className="text-muted">Layout: {v.layout}{v.nLotsInFile > 1 ? `, ${v.nLotsInFile} lots in file` : ''}</div>}
-                {unitList.length > 0 && (
-                  <div className="pt-1" data-testid="detected-units">
-                    <div className="font-semibold">Detected units</div>
-                    {unitList.map(([p, u]) => (
-                      <div key={p} className={u.implausible ? 'text-review' : ''}>
-                        {p}: {Object.entries(u.detected).map(([unit, src]) => `${unit} (${src})`).join(', ')} → {u.canonical}
-                        {u.median_0h_canonical != null && ` · 0h median ${u.median_0h_canonical} ${u.canonical}`}{u.implausible && ' · IMPLAUSIBLE, check unit'}
-                      </div>
-                    ))}
-                    {v.needsUnitConfirmation && (
-                      <label className="flex items-center gap-1 text-review mt-1">
-                        <input type="checkbox" checked={unitsConfirmed} onChange={e => setUnitsConfirmed(e.target.checked)} data-testid="confirm-units" />
-                        I confirm these units (required: a unit was converted or looks implausible)
-                      </label>
-                    )}
-                  </div>
-                )}
-              </div>
-            ) : <div className="text-muted italic py-4">{error ?? 'No file loaded.'}</div>}
+          </More></div>
+        </>
+      ) : (
+        <>
+          <div className="grid gap-x-14 gap-y-8 border-t border-ink pt-7 md:grid-cols-[1fr_340px]">
+            <div className="space-y-2 text-lg">
+              {notes.length === 0 ? <p>Every row was read. Nothing is missing.</p> : notes.map(n => <p key={n}>{n}</p>)}
+              {multiLot && (
+                <ul className="!mt-5 max-h-[230px] overflow-auto border-t border-line text-base" data-testid="lots-in-file">{v.lots.map(l => (
+                  <li key={l.name} className="flex justify-between gap-4 border-b border-line py-2"><span className="truncate font-semibold" title={l.name}>{l.name}</span><span className="whitespace-nowrap text-muted">{plural(l.partsAccepted, 'part')}{l.rowsRejected ? `, ${l.rowsRejected} left out` : ''}</span></li>))}</ul>
+              )}
+            </div>
+            <div className="space-y-4">
+              {v.needsUnitConfirmation && (
+                <label className="flex cursor-pointer gap-3 rounded-md bg-review-bg px-4 py-3 text-review">
+                  <input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-[var(--ink)]" checked={unitsConfirmed} onChange={e => setUnitsConfirmed(e.target.checked)} data-testid="confirm-units" />
+                  <span>The units below are right. <span className="block text-sm">One was converted or looks unusual, so please check.</span></span>
+                </label>
+              )}
+              <input value={lotNumber} onChange={e => setLotNumber(e.target.value)} placeholder={multiLot ? 'Prefix for the lot names (optional)' : 'Lot name (optional)'} aria-label={multiLot ? 'Prefix for the lot names' : 'Lot number'} className="field w-full" />
+              <Button variant="primary" className="w-full !py-3" onClick={commit} disabled={!v.ok || busy || (v.needsUnitConfirmation && !unitsConfirmed)}>{busy ? 'Screening…' : multiLot ? `Screen ${v.lots.length} lots` : 'Screen this lot'}</Button>
+              <button className="link font-semibold" onClick={reset}>Choose another file</button>
+              {error && <ErrorState message={error} />}
+            </div>
           </div>
-          <div className="pt-2 border-t border-hairline space-y-2">
-            <input value={lotNumber} onChange={e => setLotNumber(e.target.value)} placeholder="Lot number (optional)"
-              className="w-full rounded-lg bg-workspace border border-hairline px-3 py-1.5 focus:outline-none focus:border-navy" />
-            <button onClick={commit} disabled={!v || !v.ok || busy || mode === 'offline' || (v.needsUnitConfirmation && !unitsConfirmed)}
-              className="w-full rounded-lg bg-accent hover:bg-accent-hover text-white font-medium py-2 disabled:opacity-40">{busy ? 'Ingesting and screening…' : 'Ingest and screen lot'}</button>
-            {error && v && <div className="text-reject">{error}</div>}
-            {result?.lotId && result.screening && (
-              <div className="text-accept">
-                ✓ {result.lotNumber}: {result.screening.nScreened} parts screened ({Object.entries(result.screening.verdicts).map(([k, n]) => `${n} ${k}`).join(', ')}).{' '}
-                <button className="underline" onClick={() => navigate('/')}>Open lot</button>
-                {result.screening.warning && <div className="text-review mt-1" role="status">⚠ {result.screening.warning}</div>}
-              </div>
+          <div className="mt-10">
+            {Object.keys(v.units).length > 0 && (
+              <More title="Units" open={v.needsUnitConfirmation} testId="detected-units">
+                <table className="w-full max-w-[760px]"><tbody>{Object.entries(v.units).map(([p, u]) => (
+                  <tr key={p} className={`border-b border-line [&>td]:py-2 [&>td]:pr-6 ${u.implausible ? 'text-review' : ''}`}>
+                    <td className="font-semibold">{PARAM_LABEL[p as Param] ?? p}</td><td>{Object.entries(u.detected).map(([unit, src]) => `${unit} (${src})`).join(', ')}, stored in {u.canonical}</td>
+                    <td className="text-right">{u.median_0h_canonical != null && `median at 0 h: ${u.median_0h_canonical} ${u.canonical}`}{u.implausible && ', looks wrong'}</td>
+                  </tr>))}</tbody></table>
+              </More>
             )}
+            {v.issues.length > 0 && (
+              <More title="Problems found" hint={int(v.issues.length)} testId="issues">
+                {selectedRow != null && <div className="mb-4 overflow-x-auto rounded-md bg-wash p-4 text-sm" data-testid="issue-row"><div className="whitespace-nowrap text-muted">Line 1: {lineAt(1)}</div><div className="whitespace-nowrap font-semibold">Line {selectedRow}: {lineAt(selectedRow) || '(not found)'}</div></div>}
+                <ul className="max-h-[320px] overflow-auto">{v.issues.map((iss, i) => (
+                  <li key={i} className="border-b border-line"><button onClick={() => setSelectedRow(iss.row)} title="Show this line of the file" className="w-full py-2 text-left hover:bg-wash">
+                    <span className={`font-semibold ${iss.severity === 'error' ? 'text-reject' : 'text-review'}`}>Row {iss.row}</span>{iss.partId ? `, ${iss.partId}` : ''}{iss.column ? `, ${iss.column}` : ''}: {iss.message}
+                  </button></li>))}</ul>
+              </More>
+            )}
+            <More title="How the columns were read" hint={v.layout ? `${v.layout} layout, ${plural(v.rowsTotal, 'row')}` : undefined}>
+              {v.columnMap.length > 0 && <table className="w-full max-w-[900px]" data-testid="parsed-preview"><tbody>{v.columnMap.map(c => (
+                <tr key={c.header} className={`border-b border-line [&>td]:py-1.5 [&>td]:pr-6 ${c.role === 'ignored' ? 'text-muted' : ''}`}>
+                  <td className="font-semibold">{c.header}</td><td>{c.role === 'reading' ? `${PARAM_LABEL[c.param as Param] ?? c.param}${c.hour != null ? ` at ${c.hour} h` : ''}${c.unit ? `, ${c.unit}` : ''}` : c.role.replace(/_/g, ' ')}{c.note ? `: ${c.note}` : ''}</td><td className="text-sm text-muted">{c.how ?? ''}</td>
+                </tr>))}</tbody></table>}
+              <div className="mt-6 overflow-x-auto"><div className="mb-2 text-sm text-muted">First {rows.length} lines of the file</div>
+                <table className="text-sm tabular-nums"><tbody>{rows.map((r, i) => <tr key={i} className={i === 0 ? 'font-semibold' : ''}>{r.map((c, j) => <td key={j} className="whitespace-nowrap border-b border-line py-1 pr-5">{c === '' ? <span className="text-reject">empty</span> : c}</td>)}</tr>)}</tbody></table></div>
+            </More>
           </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-5">
-        <div className="rounded-card border border-hairline bg-workspace overflow-auto max-h-[420px]">
-          <div className="px-4 py-3 border-b border-hairline text-card font-semibold">Raw preview <span className="text-sm font-normal text-muted">(first {rows.length} lines)</span></div>
-          <table className="text-left border-collapse font-mono text-xs">
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={i} className={i === 0 ? 'bg-panel font-bold text-muted' : ''}>
-                  {r.map((c, j) => <td key={j} className="px-2 border-r border-b border-hairline/40 whitespace-nowrap">{c === '' ? <span className="text-reject italic">&lt;empty&gt;</span> : c}</td>)}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="rounded-card border border-hairline bg-workspace overflow-auto max-h-[420px]">
-          <div className="px-4 py-3 border-b border-hairline text-card font-semibold">Parsed columns <span className="text-sm font-normal text-muted">(how each header was interpreted)</span></div>
-          {v && v.columnMap.length > 0 ? (
-            <table className="w-full text-left" data-testid="parsed-preview">
-              <thead><tr className="text-muted border-b border-hairline"><th className="px-4 py-1.5 font-semibold">Header</th><th className="font-semibold">Interpreted as</th><th className="font-semibold">Match</th></tr></thead>
-              <tbody>{v.columnMap.map(c => (
-                <tr key={c.header} className={`border-b border-hairline-subtle ${c.role === 'ignored' ? 'text-review' : ''}`}>
-                  <td className="px-4 py-1 font-mono">{c.header}</td>
-                  <td>{c.role === 'reading' ? `${c.param}${c.hour != null ? ` @ ${c.hour}h` : ''}${c.unit ? ` [${c.unit}]` : ''}` : c.role}{c.note ? `: ${c.note}` : ''}</td>
-                  <td className="text-muted">{c.how ?? ''}</td>
-                </tr>))}</tbody>
-            </table>
-          ) : <div className="p-4 text-muted">Load a file to see the parsed columns.</div>}
-        </div>
-      </div>
-      <div className="rounded-card border border-hairline bg-workspace overflow-auto max-h-[420px]">
-        <div>
-          <div className="px-4 py-3 border-b border-hairline text-card font-semibold">Issues ({v?.issues.length ?? 0}){v && v.issues.length > 0 && <span className="font-normal text-muted"> · click an issue to show its file line</span>}</div>
-          {selectedRow != null && (
-            <div className="m-3 p-3 rounded-lg border border-navy bg-panel font-mono text-xs" data-testid="issue-row">
-              <div className="text-muted">Line 1 (header): {lineAt(1)}</div>
-              <div className="text-main font-bold">Line {selectedRow}: {lineAt(selectedRow) || '(not found)'}</div>
-            </div>
-          )}
-          <div className="p-3 space-y-1.5">
-            {v?.issues.map((iss, i) => (
-              <div key={i} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') setSelectedRow(iss.row); }} onClick={() => setSelectedRow(iss.row)} className={`px-3 py-1.5 rounded-lg border flex gap-2 cursor-pointer ${iss.severity === 'error' ? 'border-reject/40 bg-reject-bg text-reject' : 'border-review/40 bg-review-bg text-review'}`}>
-                <AlertTriangle size={12} className="shrink-0 mt-0.5" />
-                <span>Row {iss.row}{iss.partId ? ` (${iss.partId})` : ''}{iss.column ? ` [${iss.column}]` : ''}: {iss.message}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+        </>
+      )}
     </div>
   );
 };

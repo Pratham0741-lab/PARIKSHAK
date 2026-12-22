@@ -1,11 +1,41 @@
+@import '@fontsource-variable/archivo/standard.css';
 @import './tokens.css';
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+@layer base {
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 3px; }
+  summary { list-style: none; cursor: pointer; }
+  summary::-webkit-details-marker { display: none; }
+  ::selection { background: var(--heat-3); }
+}
+
+@layer components {
+  .wrap { @apply mx-auto w-full max-w-[1240px] px-6 lg:px-10; }
+  /* The voice of the interface: one wide, heavy sentence per screen. */
+  .headline { font-stretch: 118%; font-weight: 680; letter-spacing: -0.022em; line-height: 1.04; font-size: clamp(30px, 3.5vw, 50px); text-wrap: balance; }
+  .heading { font-stretch: 108%; font-weight: 640; letter-spacing: -0.01em; font-size: 20px; line-height: 1.25; }
+  .figure { font-stretch: 112%; font-weight: 640; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .field { @apply rounded-md border border-line bg-surface px-3 py-2 text-base text-ink placeholder:text-muted; }
+  .link { @apply underline decoration-line decoration-2 underline-offset-4 hover:decoration-ink transition-colors; }
+}
+
+  .scroller { scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--dim) transparent; }
 @layer utilities {
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
-  }
+  .tabular-nums { font-variant-numeric: tabular-nums; }
+}
+
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise .5s cubic-bezier(.2, .7, .2, 1) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+@media print {
+  .no-print { display: none !important; }
+  html, body, #root { height: auto !important; overflow: visible !important; background: white; }
+  .scroller { height: auto !important; overflow: visible !important; display: block !important; }
 }

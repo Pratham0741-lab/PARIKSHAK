@@ -376,3 +376,29 @@ On these files judge mode does **not** beat flagging every part. At 20:1 cost, w
 - Ingest stores a multi-lot file as one lot (with a warning); lot-relative statistics then mix lots.
 - The user's local `.env` still has `DEFAULT_NUM_LOTS=10`. I did not touch it. Docker uses the compose environment, so the stack seeds 40 lots.
 - `design/reference.pdf` is untracked and was left uncommitted.
+
+# Multi-lot ingest follow-up (2026-12-22)
+
+- **Fixed: a file with several lots is now stored and screened lot by lot.** `read_lots` (`data_engine/tabular.py`)
+  gives each lot its own table, so units, test conditions, imputation medians and duplicate checks never mix lots, and
+  the same part ID may occur in two lots. All lots are stored in one transaction; a name conflict stores nothing.
+- Why it mattered: a 24 uA part in a 12 uA lot was invisible when pooled with a 36 uA lot.
+  `tests/test_multi_lot_ingest.py` checks that every part gets the same verdict and scores as when its lot is ingested alone.
+- Rows without a lot are assigned only if the part ID is listed under exactly one lot; otherwise they are rejected and listed.
+- Lots with fewer than 10 parts now carry a warning. Their verdicts are unchanged.
+- Closed from the lists above: multi-lot ingest, the local `.env` lot count (40), `design/reference.pdf` (committed).
+
+## UI redesign and faster metrics (2026-12-22)
+- The UI was rebuilt around one statement per screen, with detail on demand. All functions were kept; judge mode has its
+  own route again (`/judge`) and the Recompute check moved to the Proof screen. File and line references to UI code in the
+  sections above describe the UI before this change.
+- `GET /metrics/*` took 2.2 to 2.5 s per request because it built ORM objects for every part and reading. It now reads only
+  the columns it uses: 0.3 to 0.7 s. The responses were compared before and after and are identical.
+- Failed requests now show the server's explanation instead of only the HTTP status.
+- Known: in judge mode a point forecast can lie outside its own 90% range, because the two come from separate models.
+
+## Still open
+- Judge mode on small unlabelled files is not cost-effective at 20:1; it needs more lots or labels.
+- Latent parts with no 24h signal cannot be caught from 0h/24h readings, by construction of the data.
+- Held-out precision is low at the 20:1 cost ratio (see the evaluation report). The data is synthetic throughout.
+- There is no user authentication; the inspector ID is self-declared.

@@ -1,99 +1,89 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useStore } from '../store/useStore';
-import { INTERVALS, PARAMS, PARAM_LABEL, Param } from '../data/types';
-import { ModelReport, getModelReport } from '../data/modelApi';
-import { BarRow, Card, EmptyState, StatTile, int, pct } from '../components/ui/primitives';
-import { BarChart, Heatmap, RiskLevel } from '../components/ui/charts';
-import { HIGHLIGHT_Z, ROBUST_Z_CUT, highlightThreshold, lotRates, outsideFraction, valuesAt } from '../lib/lotStats';
+import { Lot } from '../data/types';
+import { BarRow, EmptyState, Lead, More, Segmented, int, pct, plural } from '../components/ui/primitives';
+import { HIGHLIGHT_Z, highlightThreshold, lotRates } from '../lib/lotStats';
 
-type Metric = 'anomalyRate' | 'driftRate' | 'flagRate';
-const METRIC_LABEL: Record<Metric, string> = { anomalyRate: 'Module A anomaly rate', driftRate: 'Module B drift rate', flagRate: 'flag rate (REVIEW + REJECT)' };
+type Metric = 'rejectRate' | 'anomalyRate' | 'driftRate';
+const METRICS: { value: Metric; label: string; what: string }[] = [
+  { value: 'rejectRate', label: 'Rejected', what: 'rejected' },
+  { value: 'anomalyRate', label: 'Unlike their lot', what: 'flagged as unlike their lot' },
+  { value: 'driftRate', label: 'Drifting', what: 'flagged for drift' },
+];
+const rate = (l: Lot, m: Metric) => (m === 'rejectRate' ? (l.totalParts ? l.rejectCount / l.totalParts : null) : lotRates(l)[m]);
 
+/** Every lot side by side: which ones are out of line. */
 export const TrendsScreen: React.FC = () => {
-  const { lots, activeLot, parts, metrics, loadMetrics, mode, setActiveLot } = useStore();
-  const [report, setReport] = useState<ModelReport | null>(null);
-  const [metric, setMetric] = useState<Metric>('anomalyRate');
-  const [watch, setWatch] = useState(0.05);
-  const [high, setHigh] = useState(0.15);
-  useEffect(() => {
-    if (mode === 'offline') return;
-    if (!metrics) loadMetrics();
-    getModelReport().then(setReport).catch(() => setReport(null));
-  }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const totals = useMemo(() => {
-    let n = 0, a = 0, b = 0, known = 0;
-    for (const l of lots) {
-      n += l.totalParts;
-      if (l.moduleAFlagCount != null && l.moduleBFlagCount != null) { a += l.moduleAFlagCount; b += l.moduleBFlagCount; known += l.totalParts; }
-    }
-    return { n, anomaly: known ? a / known : null, drift: known ? b / known : null };
-  }, [lots]);
-  const fnRate = metrics && metrics.tp + metrics.fn > 0 ? metrics.fn / (metrics.tp + metrics.fn) : null;
-
-  const series = useMemo(() => lots.map(l => ({ l, v: lotRates(l)[metric] })).filter((x): x is { l: typeof lots[number]; v: number } => x.v != null), [lots, metric]);
+  const { lots, activeLot, setActiveLot } = useStore();
+  const navigate = useNavigate();
+  const [metric, setMetric] = useState<Metric>('rejectRate');
+  const [hover, setHover] = useState<string | null>(null);
+  const series = useMemo(() => lots.map(l => ({ l, v: rate(l, metric) })).filter((x): x is { l: Lot; v: number } => x.v != null), [lots, metric]);
   const thr = highlightThreshold(series.map(s => s.v));
+  const out = thr == null ? [] : series.filter(s => s.v > thr);
   const suppliers = useMemo(() => {
-    const g = new Map<string, { n: number; flagged: number; lots: number }>();
+    const g = new Map<string, { n: number; rej: number; lots: number }>();
     for (const l of lots) {
       if (!l.supplier) continue;
-      const e = g.get(l.supplier) ?? { n: 0, flagged: 0, lots: 0 };
-      e.n += l.totalParts; e.flagged += l.reviewCount + l.rejectCount; e.lots += 1;
+      const e = g.get(l.supplier) ?? { n: 0, rej: 0, lots: 0 };
+      e.n += l.totalParts; e.rej += l.rejectCount; e.lots += 1;
       g.set(l.supplier, e);
     }
-    return [...g.entries()].map(([s, e]) => ({ s, rate: e.n ? e.flagged / e.n : 0, ...e })).sort((a, b) => b.rate - a.rate);
+    return [...g.entries()].map(([s, e]) => ({ s, rate: e.n ? e.rej / e.n : 0, ...e })).sort((a, b) => b.rate - a.rate);
   }, [lots]);
+  if (lots.length === 0) return <EmptyState title="No lots yet" />;
 
-  const used = ((activeLot?.sourceDetail?.parameters_used as string[] | undefined) ?? [...PARAMS]) as Param[];
-  const level = (f: number | null): RiskLevel => (f == null ? 'n/a' : f >= high ? 'High' : f >= watch ? 'Watch' : 'Low');
-
-  if (lots.length === 0) return <EmptyState title="No lots" />;
+  const open = async (l: Lot) => { await setActiveLot(l.id); navigate('/'); };
+  const max = Math.max(thr ?? 0, ...series.map(s => s.v)) * 1.08 || 1;
+  const n = lots.reduce((a, l) => a + l.totalParts, 0);
+  const what = METRICS.find(m => m.value === metric)?.what;
+  const shown = series.find(s => s.l.id === hover) ?? null;
   return (
-    <div className="space-y-5 max-w-[1500px]" data-testid="trends">
-      <p className="text-sm text-muted">Flag rates across all {lots.length} lots (model verdicts) and measurement risk for lot {activeLot?.lotNumber}.</p>
-      <div className="grid grid-cols-4 gap-4">
-        <StatTile label="Anomaly rate (Module A)" value={pct(totals.anomaly)} sub={`all lots, ${int(totals.n)} parts`} tone="review" />
-        <StatTile label="Drift rate (Module B)" value={pct(totals.drift)} sub={`all lots, ${int(totals.n)} parts`} tone="review" />
-        <StatTile label="False-negative rate (held-out)" value={pct(fnRate)} tone={fnRate != null ? 'reject' : 'neutral'}
-          sub={metrics ? `FN ${metrics.fn} of ${metrics.tp + metrics.fn} defective · ${report?.split ? `${report.split.n_lots} labelled lots, ${report.split.method}` : 'labelled lots'}` : mode === 'offline' ? 'needs the backend' : 'loading…'} />
-        <StatTile label="Lots monitored" value={int(lots.length)} sub={`${lots.filter(l => l.source === 'CSV_INGEST').length} ingested, ${lots.filter(l => l.source !== 'CSV_INGEST').length} synthetic`} />
-      </div>
-
-      <div className={`grid gap-5 ${suppliers.length ? 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : 'grid-cols-1'}`}>
-        <Card title={`${METRIC_LABEL[metric][0].toUpperCase()}${METRIC_LABEL[metric].slice(1)} by lot`} testId="rate-by-lot"
-          subtitle={`Percentage of parts per lot; red above the cross-lot median + ${HIGHLIGHT_Z} robust SD (${thr != null ? pct(thr) : 'n/a'})`}
-          actions={<select aria-label="Metric" value={metric} onChange={e => setMetric(e.target.value as Metric)} className="rounded-lg border border-hairline px-2 py-1 text-sm">
-            {(Object.keys(METRIC_LABEL) as Metric[]).map(k => <option key={k} value={k}>{METRIC_LABEL[k]}</option>)}</select>}>
-          {series.length === 0 ? <EmptyState title="No per-lot flag counts" reason="Module A/B flag counts are not available in this data source." /> : (
-            <BarChart height={300} xLabel="lot" yLabel="% of parts" format={v => `${Math.round(v * 100)}%`}
-              bars={series.map(s => ({ key: s.l.id, label: s.l.lotNumber, value: s.v, highlight: thr != null && s.v > thr, title: `${s.l.lotNumber}: ${pct(s.v)} (${s.l.totalParts} parts)` }))}
-              threshold={thr != null ? { value: thr, label: `median + ${HIGHLIGHT_Z} robust SD` } : undefined}
-              onClick={id => setActiveLot(id)} />
-          )}
-        </Card>
+    <div className="wrap pb-14" data-testid="trends">
+      <Lead title={out.length === 0 ? `No lot stands out among ${int(lots.length)}.` : out.length === 1 ? `${out[0].l.lotNumber} stands out.` : `${int(out.length)} of ${int(lots.length)} lots stand out.`}
+        action={<Segmented label="Measure" value={metric} onChange={setMetric} options={METRICS.map(({ value, label }) => ({ value, label }))} />}>
+        Share of parts {what} in each lot, {int(n)} parts in all.
+      </Lead>
+      {series.length === 0 ? <EmptyState title="No counts for this data source" /> : (
+        <div data-testid="rate-by-lot">
+          <div className="h-7 text-lg" aria-live="polite">
+            {shown ? <><b>{shown.l.lotNumber}</b>, {pct(shown.v, 0)} of {plural(shown.l.totalParts, 'part')}</> : <span className="text-muted">Point at a lot, or click to open it.</span>}
+          </div>
+          <div className="relative mt-3 flex h-[min(44vh,400px)] items-end gap-[3px] border-b-2 border-ink" onMouseLeave={() => setHover(null)}>
+            {thr != null && (
+              <div className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-dashed border-ink/50" style={{ bottom: `${(100 * thr) / max}%` }}>
+                <span className="absolute -top-7 right-0 bg-ground px-1 text-sm text-muted">Out of line above {pct(thr, 0)}</span>
+              </div>
+            )}
+            {series.map(({ l, v }) => (
+              <button key={l.id} onMouseEnter={() => setHover(l.id)} onFocus={() => setHover(l.id)} onClick={() => open(l)} aria-label={`${l.lotNumber}, ${pct(v, 0)}`}
+                className="group flex h-full min-w-0 flex-1 items-end">
+                <span className={`block w-full rounded-t-[2px] transition-[height,background-color] duration-500 ${thr != null && v > thr ? 'bg-reject' : l.id === activeLot?.id ? 'bg-ink' : 'bg-ink/30 group-hover:bg-ink/60'}`} style={{ height: `${Math.max(0.6, (100 * v) / max)}%` }} />
+              </button>
+            ))}
+          </div>
+          <div className="flex justify-between gap-6 py-2 text-sm text-muted [&>span]:truncate"><span>{series[0].l.lotNumber}</span><span>{series[series.length - 1].l.lotNumber}</span></div>
+        </div>
+      )}
+      <div className="mt-6">
         {suppliers.length > 0 && (
-          <Card title="Supplier flag rate" subtitle="REVIEW + REJECT share of parts, lots grouped by the supplier field" testId="suppliers">
-            {suppliers.map(s => <BarRow key={s.s} label={`${s.s} (${s.lots} lot${s.lots > 1 ? 's' : ''})`} value={s.rate} max={Math.max(...suppliers.map(x => x.rate))} text={pct(s.rate)} tone={thr != null && s.rate > thr ? 'reject' : 'info'} />)}
-          </Card>
+          <More title="By supplier" testId="suppliers">
+            {suppliers.map(s => <BarRow key={s.s} label={`${s.s}, ${plural(s.lots, 'lot')}`} value={s.rate} max={suppliers[0].rate || 1} text={pct(s.rate)} />)}
+          </More>
         )}
+        <More title="Table of lots" testId="recent-lots">
+          <div className="overflow-x-auto"><table className="w-full min-w-[620px]">
+            <thead><tr className="border-b border-ink text-right text-sm text-muted [&>th]:py-2 [&>th]:font-semibold"><th className="text-left">Lot</th><th>Parts</th><th>Reject</th><th>Review</th><th>Pass</th><th>Unlike lot</th><th>Drifting</th></tr></thead>
+            <tbody>{lots.map(l => (
+              <tr key={l.id} className="border-b border-line text-right tabular-nums [&>td]:py-2">
+                <td className="text-left"><button className="link font-semibold" onClick={() => open(l)}>{l.lotNumber}</button></td>
+                <td>{int(l.totalParts)}</td><td>{int(l.rejectCount)}</td><td>{int(l.reviewCount)}</td><td>{int(l.passCount)}</td><td>{int(l.moduleAFlagCount)}</td><td>{int(l.moduleBFlagCount)}</td>
+              </tr>))}</tbody>
+          </table></div>
+          <p className="mt-4 text-sm text-muted">A lot is out of line above the median of all lots plus {HIGHLIGHT_Z} robust standard deviations. Counts are model verdicts.</p>
+        </More>
       </div>
-
-      <Card title="Measurement risk by burn-in point" testId="risk-heatmap"
-        subtitle={`Lot ${activeLot?.lotNumber}: share of parts outside the robust band (|x − median| > ${ROBUST_Z_CUT} × 1.4826 × MAD) per parameter and time point`}
-        actions={<div className="flex items-center gap-3 text-sm">
-          <label>Watch ≥ <input type="number" min={0} max={1} step={0.01} value={watch} onChange={e => setWatch(Number(e.target.value))} className="w-16 rounded border border-hairline px-1" /></label>
-          <label>High ≥ <input type="number" min={0} max={1} step={0.01} value={high} onChange={e => setHigh(Number(e.target.value))} className="w-16 rounded border border-hairline px-1" /></label>
-        </div>}>
-        <Heatmap rows={used.map(p => PARAM_LABEL[p])} cols={INTERVALS.map(t => `${t}h`)}
-          cell={(r, c) => {
-            const p = used.find(x => PARAM_LABEL[x] === r) as Param;
-            const t = Number(c.replace('h', ''));
-            const vs = valuesAt(parts, p, t);
-            const f = outsideFraction(vs);
-            return { level: level(f), title: f == null ? 'no readings' : `${pct(f)} of ${vs.length} parts outside the robust band` };
-          }} />
-        <p className="text-xs text-muted mt-2">Low &lt; {pct(watch, 0)} ≤ Watch &lt; {pct(high, 0)} ≤ High. 96h/168h columns use readings measured after the decision point and are shown for traceability only.</p>
-      </Card>
     </div>
   );
 };

@@ -251,6 +251,8 @@ export interface IngestSummary {
   units: Record<string, { canonical: string; detected: Record<string, string>; converted: boolean; implausible: boolean; median_0h_canonical: number | null }>;
   needsUnitConfirmation: boolean;
   nLotsInFile: number;
+  /** One entry per usable lot when the file holds several; empty for a single-lot file. */
+  lots: { name: string; partsAccepted: number; rowsRejected: number; insufficientDataParts: number }[];
 }
 
 export interface IngestOptions {
@@ -258,9 +260,12 @@ export interface IngestOptions {
   unitsConfirmed?: boolean;
 }
 
+export interface IngestScreening { nScreened: number; nInsufficientData: number; verdicts: Record<string, number>; warning: string | null }
+
 export interface IngestResult {
-  lotId: string | null;
+  lotId: string | null; // the first stored lot
   lotNumber: string | null;
   validation: IngestSummary;
-  screening: { nScreened: number; nInsufficientData: number; verdicts: Record<string, number>; warning: string | null } | null;
+  screening: IngestScreening | null; // totals over all stored lots
+  lots: { lotId: string; lotNumber: string; screening: IngestScreening }[];
 }

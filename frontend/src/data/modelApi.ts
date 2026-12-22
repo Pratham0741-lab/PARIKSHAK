@@ -18,10 +18,19 @@ export interface ModelReport {
   predicted_vs_actual: { parameter: string; unit: string; points: { pred: number; actual: number; lo: number | null; hi: number | null; linear: number }[] };
 }
 
-export async function getModelReport(): Promise<ModelReport> {
-  const res = await fetch(`${DEFAULT_API_URL}/metrics/model`);
-  if (!res.ok) throw new Error(`GET /metrics/model failed with HTTP ${res.status}`);
-  return res.json();
+/** The last report received, shown while a fresh one loads. */
+let last: ModelReport | null = null;
+let pending: Promise<ModelReport> | null = null;
+export const lastModelReport = () => last;
+
+export function getModelReport(): Promise<ModelReport> {
+  pending ??= (async () => {
+    const res = await fetch(`${DEFAULT_API_URL}/metrics/model`);
+    if (!res.ok) throw new Error(`GET /metrics/model failed with HTTP ${res.status}`);
+    last = (await res.json()) as ModelReport;
+    return last;
+  })().finally(() => { pending = null; });
+  return pending;
 }
 
 /** Real API health: GET /health on the backend root. */

@@ -1,21 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Upload, AlertTriangle } from 'lucide-react';
 import { useStore } from '../store/useStore';
+import { reasonFromVerdict } from '../data/api';
 import { judgeApi, JudgeMetrics, JudgeModelInfo, JudgePrediction, JudgeRow } from '../data/judgeApi';
+import { Button, EmptyState, ErrorState, Lead, More, fmt, int, pct, plural } from '../components/ui/primitives';
+import { ProofTabs } from '../components/ui/ProofTabs';
 
 /**
- * Judge mode: train on a file with 168h readings (labels optional), predict from 0h/24h-only files,
- * download the export and score it against ground truth. Every number shown comes from the backend;
- * `python -m evaluation.score` reproduces the scoring panel exactly (the command is shown).
+ * Judge mode: train on a file with 168 h readings (labels optional), predict from 0/24 h files, download the
+ * predictions and score them against the truth. Every number comes from the backend; `python -m evaluation.score`
+ * reproduces the score exactly (the command is shown).
  */
-const pct = (x: number | null | undefined) => (x == null ? 'n/a' : `${(100 * x).toFixed(1)}%`);
-const num = (x: number | null | undefined, d = 4) => (x == null ? 'n/a' : x.toFixed(d));
-
-const FilePick: React.FC<{ label: string; disabled?: boolean; onFile: (text: string, name: string) => void }> = ({ label, disabled, onFile }) => {
+const FilePick: React.FC<{ id: string; label: string; primary?: boolean; disabled?: boolean; onFile: (text: string, name: string) => void }> = ({ id, label, primary, disabled, onFile }) => {
   const ref = useRef<HTMLInputElement>(null);
   return (
     <>
-      <input ref={ref} type="file" accept=".csv,text/csv" className="hidden" data-testid={`file-${label}`}
+      <input ref={ref} type="file" accept=".csv,text/csv" className="hidden" data-testid={`file-${id}`} aria-label={label}
         onChange={e => {
           const f = e.target.files?.[0];
           if (!f) return;
@@ -24,38 +23,48 @@ const FilePick: React.FC<{ label: string; disabled?: boolean; onFile: (text: str
           r.readAsText(f);
           e.target.value = '';
         }} />
-      <button disabled={disabled} onClick={() => ref.current?.click()}
-        className="bg-accent hover:bg-accent-hover text-white rounded-lg px-3 py-1.5 flex items-center gap-1 font-medium disabled:opacity-40"><Upload size={12} /> {label}</button>
+      <Button variant={primary ? 'primary' : 'secondary'} disabled={disabled} onClick={() => ref.current?.click()}>{label}</Button>
     </>
   );
 };
 
-const MetricsBlock: React.FC<{ m: JudgeMetrics }> = ({ m }) => {
+/** "REVIEW: RULE_MODULE_A: long text" -> the short reason used everywhere else; the full text is in the row's details. */
+const plainReason = (r: string) => reasonFromVerdict(r.replace(/^(PASS|REVIEW|REJECT):\s*/, ''));
+
+const Step: React.FC<{ n: number; title: string; what: string; actions: React.ReactNode; ready: boolean; children?: React.ReactNode }> = ({ n, title, what, actions, ready, children }) => (
+  <section className="grid gap-x-8 gap-y-5 border-t border-ink py-8 md:grid-cols-[72px_1fr]">
+    <div className={`figure text-[56px] leading-[0.85] ${ready ? '' : 'text-dim'}`} aria-hidden>{n}</div>
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
+        <div className="max-w-[52ch]"><h2 className="heading">{title}</h2><p className="mt-1 text-muted">{what}</p></div>
+        <div className="flex flex-wrap gap-3">{actions}</div>
+      </div>
+      {children && <div className="mt-6">{children}</div>}
+    </div>
+  </section>
+);
+
+const Score: React.FC<{ m: JudgeMetrics }> = ({ m }) => {
   const d = m.detection, c = m.confusion_matrix;
   const target = useStore(s => s.config?.intervalCoverageTarget);
   const flagAll = m.trivial_policies.flag_all_parts.weighted_cost;
+  const rows: [string, string][] = [
+    ['Precision', pct(d.precision)], ['F2', pct(d.f2)], [`Forecast error, MAE (${m.primary_parameter})`, fmt(m.regression.mae, 4)], ['Forecast error, RMSE', fmt(m.regression.rmse, 4)],
+    [`Ranges that hold${target != null ? ` (target ${pct(target, 0)})` : ''}`, pct(m.interval.coverage)],
+    [`Cost of mistakes (missed ×${d.cost_config.fn_cost}, false flag ×${d.cost_config.fp_cost})`, d.weighted_cost.toFixed(0)], ['Cost of flagging every part', flagAll.toFixed(0)],
+  ];
   return (
-    <div className="space-y-2">
-      <div className="grid grid-cols-4 gap-2">
-        {[['Recall', pct(d.recall)], ['Precision', pct(d.precision)], ['F2', pct(d.f2)],
-          [`MAE (${m.primary_parameter})`, num(m.regression.mae)], ['RMSE', num(m.regression.rmse)],
-          [`${target != null ? pct(target) : 'n/a'} PI coverage (target)`, pct(m.interval.coverage)],
-          [`Cost (FN×${d.cost_config.fn_cost} + FP×${d.cost_config.fp_cost})`, d.weighted_cost.toFixed(0)],
-          ['Flag-everything cost', flagAll.toFixed(0)]].map(([k, v]) => (
-          <div key={k} className="border border-hairline bg-workspace p-2"><div className="text-muted text-[10px]">{k}</div><div className="text-main font-bold text-sm">{v}</div></div>
-        ))}
-      </div>
-      {d.weighted_cost >= flagAll && (
-        <div className="text-review flex gap-1 items-center"><AlertTriangle size={12} /> The model's cost is not below flagging every part on this data.</div>
-      )}
-      <table className="border-collapse" data-testid="confusion-matrix">
-        <thead><tr><th className="px-2" /><th className="px-2 border border-hairline">flagged</th><th className="px-2 border border-hairline">passed</th></tr></thead>
-        <tbody>
-          <tr><td className="px-2 border border-hairline">defective</td><td className="px-2 border border-hairline text-accept">TP {c.tp}</td><td className="px-2 border border-hairline text-reject">FN {c.fn}</td></tr>
-          <tr><td className="px-2 border border-hairline">good</td><td className="px-2 border border-hairline text-review">FP {c.fp}</td><td className="px-2 border border-hairline">TN {c.tn}</td></tr>
-        </tbody>
-      </table>
-      <div className="text-muted">Scored {m.n_scored} of {m.n_predictions} predicted parts{m.n_excluded_no_truth ? ` (${m.n_excluded_no_truth} without truth excluded)` : ''}.</div>
+    <div>
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1"><span className="figure text-[56px] leading-none">{pct(d.recall)}</span><span className="text-lg">of defective parts caught, {int(c.fn)} missed, {plural(c.fp, 'good part')} flagged</span></div>
+      {d.weighted_cost >= flagAll && <p className="mt-3 text-review">On this file, flagging every part would cost {d.weighted_cost > flagAll ? 'less than' : 'the same as'} the model: {flagAll.toFixed(0)} against {d.weighted_cost.toFixed(0)}.</p>}
+      <details className="mt-4 group">
+        <summary className="link inline font-semibold">All scores</summary>
+        <div className="mt-4 max-w-[640px]">
+          <table className="w-full"><tbody>{rows.map(([k, v]) => <tr key={k} className="border-b border-line [&>td]:py-2"><td>{k}</td><td className="text-right font-semibold tabular-nums">{v}</td></tr>)}</tbody></table>
+          <p className="mt-3 tabular-nums" data-testid="confusion-matrix"><span className="mr-5">TP {c.tp}</span><span className="mr-5">FN {c.fn}</span><span className="mr-5">FP {c.fp}</span><span>TN {c.tn}</span></p>
+          <p className="mt-1 text-sm text-muted">Scored {m.n_scored} of {m.n_predictions} predicted parts{m.n_excluded_no_truth ? `, ${m.n_excluded_no_truth} without truth left out` : ''}.</p>
+        </div>
+      </details>
     </div>
   );
 };
@@ -65,6 +74,7 @@ export const JudgeScreen: React.FC = () => {
   const [model, setModel] = useState<JudgeModelInfo | null>(null);
   const [rule, setRule] = useState<{ id: string; text: string } | null>(null);
   const [job, setJob] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [pred, setPred] = useState<JudgePrediction | null>(null);
   const [score, setScore] = useState<JudgeMetrics | null>(null);
   const [open, setOpen] = useState<JudgeRow | null>(null);
@@ -86,8 +96,10 @@ export const JudgeScreen: React.FC = () => {
 
   const guard = (f: () => Promise<void>) => async () => {
     setError(null);
-    try { await f(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    setBusy(true);
+    try { await f(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); setJob(null); }
   };
+  const clear = () => { setPred(null); setScore(null); setOpen(null); };
 
   const train = (text: string, name: string) => guard(async () => {
     const j = await judgeApi.train(text, name);
@@ -99,137 +111,99 @@ export const JudgeScreen: React.FC = () => {
       if (s.state === 'failed') throw new Error(s.message);
       if (s.state === 'done') break;
     }
-    setJob(null);
-    setPred(null);
-    setScore(null);
+    clear();
     await refresh();
   })();
-
-  const predict = (text: string, name: string) => guard(async () => {
-    setPred(await judgeApi.predict(text, name));
-    setScore(null);
-  })();
-
+  const predict = (text: string, name: string) => guard(async () => { const p = await judgeApi.predict(text, name); clear(); setPred(p); })();
   const scoreTruth = (text: string, name: string) => guard(async () => setScore(await judgeApi.score(text, name)))();
+  const download = guard(async () => {
+    const { blob, name } = await judgeApi.exportBundle();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
+  });
 
-  if (offline) return <div className="text-sm text-review">Judge mode needs the backend (training and scoring run there). Switch data source to Backend.</div>;
-
+  if (offline) return <div className="wrap"><ProofTabs /><EmptyState title="Testing a file needs the backend" reason="Training and scoring run on the server. Switch the data source to the backend." /></div>;
+  const mb = model?.bundle, ex = open?.explanation;
   return (
-    <div className="text-sm space-y-4" data-testid="judge-panel">
-      {error && <div className="border border-reject/40 bg-reject-bg text-reject p-2" role="alert">{error}</div>}
+    <div className="wrap pb-14" data-testid="judge-panel">
+      <ProofTabs />
+      <Lead className="!pt-6" title="Bring your own lot. Check our claim.">Train on one file, predict another from its first 24 hours, then score us against what really happened.</Lead>
+      {error && <div className="pb-6"><ErrorState message={error} /></div>}
 
-      <section className="border border-hairline rounded-lg bg-panel p-4 space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="font-semibold text-md text-main">1. Train (file with 168h readings; labels optional)</span>
-          <div className="flex gap-2">
-            <FilePick label="Train on CSV" disabled={!!job} onFile={train} />
-            <button disabled={!model} onClick={() => guard(async () => {
-              const { blob, name } = await judgeApi.exportBundle();
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
-            })()} className="rounded-lg bg-accent hover:bg-accent-hover text-white px-3 py-1.5 font-medium disabled:opacity-40" data-testid="export-bundle">Export model (.pkl)</button>
-            <input ref={bundleRef} type="file" accept=".pkl" className="hidden" data-testid="file-bundle"
-              onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) guard(async () => { await judgeApi.importBundle(f); setPred(null); setScore(null); await refresh(); })(); }} />
-            <button onClick={() => bundleRef.current?.click()} className="rounded-lg border border-hairline bg-workspace px-3 py-1.5 font-medium hover:bg-panel" data-testid="import-bundle">Import model (.pkl)</button>
-          </div>
-        </div>
-        {job && <div className="text-review">Training {job}</div>}
-        {model ? (
-          <div className="space-y-2">
-            {model.bundle && (
-              <div className="text-main flex items-center gap-2 flex-wrap" data-testid="bundle-loaded">
-                Loaded: <strong className="font-mono">{model.bundle.bundle_id}</strong>, trained on <strong>{model.bundle.source_file ?? 'n/a'}</strong>
-                <span className="text-muted font-mono">({model.bundle.data_sha256 ? `${model.bundle.data_sha256.slice(0, 12)}…` : 'no hash'})</span>,
-                {' '}{model.bundle.n_parts} parts, {model.bundle.n_lots} lots
-                {model.bundle.version_mismatch.length > 0 && (
-                  <span className="px-1.5 rounded-full border border-review text-review text-xs" data-testid="version-mismatch" title={model.bundle.version_mismatch.join('; ')}>
-                    ⚠ library versions differ from training
-                  </span>
-                )}
+      <Step n={1} title="Train" ready what="A CSV with readings up to 168 h. Defect labels are optional."
+        actions={<FilePick id="Train on CSV" label="Train on a CSV" primary={!model} disabled={busy} onFile={train} />}>
+        {job ? <p className="text-lg" role="status">Training on {job}</p> : model ? (
+          <>
+            <p className="text-lg" data-testid="trained-on">Trained on <strong>{model.file}</strong>, {model.n_parts} parts, {model.n_lots} lots</p>
+            {model.banner?.length > 0 && <div className="mt-3 rounded-md bg-review-bg px-4 py-3 text-review" role="status" data-testid="judge-banner">{model.banner.map(b => <div key={b}>{b}</div>)}</div>}
+            {model.flag_rate_warning && <p className="mt-3 text-review" data-testid="flag-rate-chip" title={model.flag_rate_warning}>It flags {pct(model.flag_rate)} of parts, over the {pct(model.max_flag_rate, 0)} guide.</p>}
+            <details className="mt-4">
+              <summary className="link inline font-semibold">About this model</summary>
+              <div className="mt-4 space-y-2">
+                <Score m={model.oof_metrics} />
+                <p className={model.single_lot ? 'font-semibold text-review' : 'pt-3'}>Estimated on parts it had not seen: {model.evaluation_split}</p>
+                <p data-testid="judge-path">Path: <strong>{model.path}</strong>. Labels used for thresholds: <strong>{model.label_source}</strong>.</p>
+                <p className="text-muted">Thresholds: outlier {fmt(model.thresholds.threshold_a, 3)}, drift {fmt(model.thresholds.threshold_b, 3)} ({model.thresholds.source}). Parameters: {model.parameters.join(', ')}. File SHA-256 {model.data_sha256.slice(0, 12)}…</p>
+                {mb && <p data-testid="bundle-loaded" className="text-muted">Loaded model: {mb.bundle_id}, trained on {mb.source_file ?? 'n/a'}.{mb.version_mismatch.length > 0 && <span className="text-review" data-testid="version-mismatch" title={mb.version_mismatch.join('; ')}> Library versions differ from training.</span>}</p>}
+                {rule && <p className="text-muted" data-testid="defect-rule">Without labels, "defective" means ({rule.id}): {rule.text} It is never needed to predict.</p>}
+                <div className="flex flex-wrap gap-3 pt-3">
+                  <Button onClick={download} disabled={busy} data-testid="export-bundle">Save model (.pkl)</Button>
+                  <Button onClick={() => bundleRef.current?.click()} disabled={busy} data-testid="import-bundle">Load model (.pkl)</Button>
+                </div>
               </div>
-            )}
-            <div className="text-main" data-testid="trained-on">Trained on <strong>{model.file}</strong>, {model.n_parts} parts, {model.n_lots} lots
-              <span className="text-muted"> (sha256 {model.data_sha256.slice(0, 12)}…, parameters {model.parameters.join(', ')})</span></div>
-            <div>Labels used for thresholds: <strong>{model.label_source}</strong></div>
-            <div className="text-main flex items-center gap-2" data-testid="judge-path">Path: <strong>{model.path}</strong>
-              {model.flag_rate_warning && (
-                <span className="px-1.5 border border-review text-review text-[10px]" data-testid="flag-rate-chip" title={model.flag_rate_warning}>
-                  ⚠ flag rate {(100 * model.flag_rate).toFixed(1)}% &gt; {(100 * model.max_flag_rate).toFixed(0)}%
-                </span>
-              )}
-            </div>
-            {model.banner?.length > 0 && (
-              <div className="border border-review bg-review-bg text-review p-2" role="status" data-testid="judge-banner">
-                {model.banner.map(b => <div key={b}>{b}</div>)}
-              </div>
-            )}
-            <div className={model.single_lot ? 'text-review font-bold' : ''}>Honest estimate (validation): {model.evaluation_split}</div>
-            <div className="text-muted">Thresholds: Module A {num(model.thresholds.threshold_a, 3)}, Module B k {num(model.thresholds.threshold_b, 3)} ({model.thresholds.source})</div>
-            <MetricsBlock m={model.oof_metrics} />
-          </div>
-        ) : <div className="text-muted italic">No judge-mode model trained yet.</div>}
-        {rule && (
-          <div className="border border-hairline bg-workspace p-2 text-[11px]" data-testid="defect-rule">
-            <div className="font-bold text-main">Definition of "defective" when a file has no labels ({rule.id}); never required at inference</div>
-            <div className="text-muted">{rule.text}</div>
-          </div>
-        )}
-      </section>
+            </details>
+          </>
+        ) : <button className="link font-semibold" onClick={() => bundleRef.current?.click()} data-testid="import-bundle">Or load a saved model (.pkl)</button>}
+        <input ref={bundleRef} type="file" accept=".pkl" className="hidden" data-testid="file-bundle" aria-label="Load model"
+          onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) guard(async () => { await judgeApi.importBundle(f); clear(); await refresh(); })(); }} />
+      </Step>
 
-      <section className="border border-hairline rounded-lg bg-panel p-4 space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="font-semibold text-md text-main">2. Predict (0h/24h; 96h and 168h are ignored if present)</span>
-          <div className="flex gap-2">
-            <FilePick label="Predict from CSV" disabled={!model} onFile={predict} />
-            {pred && <a href={judgeApi.exportUrl} className="border border-hairline px-2.5 py-1 flex items-center gap-1 text-main"><Download size={12} /> preds.csv</a>}
-          </div>
-        </div>
+      <Step n={2} title="Predict" ready={!!model} what="A new CSV with 0 h and 24 h readings. Later readings are ignored if they are there."
+        actions={<>
+          {pred && <a href={judgeApi.exportUrl} className="link self-center font-semibold">Download preds.csv</a>}
+          <FilePick id="Predict from CSV" label="Predict a CSV" primary={!!model && !pred} disabled={!model || busy} onFile={predict} />
+        </>}>
         {pred && (
           <>
-            <div>{pred.input.file}: {pred.input.n_parts} parts, {pred.input.n_lots} lots, {pred.flagged} flagged
-              {pred.input.ignored_intervals.length > 0 && <span className="text-muted"> (ignored intervals: {pred.input.ignored_intervals.join('h, ')}h)</span>}</div>
-            <div className="max-h-[320px] overflow-auto border border-hairline">
-              <table className="w-full text-left border-collapse">
-                <thead className="bg-panel sticky top-0"><tr>{['Part_ID', 'Predicted_168h', 'PI_low', 'PI_high', 'Anomaly_score', 'Flag', 'Reason'].map(h => <th key={h} className="px-2 py-1 border-b border-hairline">{h}</th>)}</tr></thead>
-                <tbody>
-                  {pred.rows.map(r => (
-                    <tr key={r.Part_ID} onClick={() => setOpen(r)} className={`cursor-pointer hover:bg-panel ${r.Flag ? 'text-reject' : ''}`}>
-                      <td className="px-2">{r.Part_ID}</td><td className="px-2">{num(r.Predicted_168h)}</td><td className="px-2">{num(r.PI_low)}</td>
-                      <td className="px-2">{num(r.PI_high)}</td><td className="px-2">{num(r.Anomaly_score, 3)}</td><td className="px-2">{r.Flag}</td>
-                      <td className="px-2 truncate max-w-[520px]" title={r.Reason}>{r.Reason}</td>
-                    </tr>
-                  ))}
-                </tbody>
+            <p className="text-lg"><strong>{plural(pred.flagged, 'part')} flagged</strong> of {int(pred.input.n_parts)} in {pred.input.file}, {plural(pred.input.n_lots, 'lot')}{pred.input.ignored_intervals.length > 0 && <span className="text-muted">. Ignored: {pred.input.ignored_intervals.join(' h, ')} h</span>}</p>
+            <div className="mt-4 max-h-[340px] overflow-auto border-y border-line">
+              <table className="w-full">
+                <thead className="sticky top-0 bg-ground"><tr className="text-left text-sm text-muted [&>th]:py-2 [&>th]:pr-5 [&>th]:font-semibold"><th>Part</th><th>Flag</th><th className="whitespace-nowrap text-right">Forecast, 168 h</th><th className="text-right">Range</th><th>Why</th></tr></thead>
+                <tbody>{[...pred.rows].sort((a, b) => b.Flag - a.Flag || (b.Anomaly_score ?? -Infinity) - (a.Anomaly_score ?? -Infinity)).map(r => (
+                  <tr key={r.Part_ID} onClick={() => setOpen(r)} className={`cursor-pointer border-t border-line hover:bg-wash [&>td]:py-2 [&>td]:pr-5 ${open?.Part_ID === r.Part_ID ? 'bg-wash' : ''}`}>
+                    <td className="whitespace-nowrap"><button className="font-semibold">{r.Part_ID}</button></td><td className={r.Flag ? 'font-semibold text-reject' : 'text-muted'}>{r.Flag ? 'Flag' : 'Pass'}</td>
+                    <td className="text-right tabular-nums">{fmt(r.Predicted_168h, 2)}</td><td className="whitespace-nowrap text-right tabular-nums text-muted">{fmt(r.PI_low, 2)} to {fmt(r.PI_high, 2)}</td>
+                    <td className="max-w-[420px] truncate text-muted" title={r.Reason}>{plainReason(r.Reason)}</td>
+                  </tr>))}</tbody>
               </table>
             </div>
-            {open?.explanation && (
-              <div className="border border-hairline bg-workspace p-2" data-testid="judge-explanation">
-                <div className="font-bold text-main">{open.Part_ID}</div>
-                <div>{open.Reason}</div>
-                <div>Module A: score {num(open.explanation.module_a.score, 3)} vs threshold {num(open.explanation.module_a.threshold, 3)}; largest contribution {open.explanation.module_a.top_parameter} (robust z {num(open.explanation.module_a.robust_z, 2)}, 0/24h mean {num(open.explanation.module_a.value_0_24h_mean)} vs lot median {num(open.explanation.module_a.lot_median)})</div>
-                <div>Module B: drift z {num(open.explanation.module_b.score, 3)} vs k {num(open.explanation.module_b.k, 3)}; {open.explanation.module_b.top_parameter} predicted rate {num(open.explanation.module_b.predicted_rate, 5)} vs safety slope {num(open.explanation.module_b.safety_slope, 5)}</div>
-                <div>Static limit: observed breach {String(open.explanation.static_limit.observed_breach)}, forecast breach {String(open.explanation.static_limit.forecast_breach)}</div>
+            {open && ex && (
+              <div className="rise mt-4 rounded-md border border-line bg-surface p-5" data-testid="judge-explanation">
+                <div className="heading">{open.Part_ID}</div>
+                <p className="mt-1">{open.Reason}</p>
+                <p className="mt-3 text-sm text-muted">Against its lot: score {fmt(ex.module_a.score, 3)}, threshold {fmt(ex.module_a.threshold, 3)}, mostly {ex.module_a.top_parameter} ({fmt(ex.module_a.value_0_24h_mean, 4)}, lot median {fmt(ex.module_a.lot_median, 4)}, robust z {fmt(ex.module_a.robust_z)}).</p>
+                <p className="text-sm text-muted">Drift: score {fmt(ex.module_b.score, 3)}, threshold {fmt(ex.module_b.k, 3)}, mostly {ex.module_b.top_parameter} (rate {fmt(ex.module_b.predicted_rate, 5)}, safe slope {fmt(ex.module_b.safety_slope, 5)}).</p>
+                <p className="text-sm text-muted">Limit: {ex.static_limit.observed_breach ? 'already crossed' : ex.static_limit.forecast_breach ? 'forecast to be crossed' : 'not crossed, now or in the forecast'}.</p>
               </div>
             )}
           </>
         )}
-      </section>
+      </Step>
 
-      <section className="border border-hairline rounded-lg bg-panel p-4 space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="font-semibold text-md text-main">3. Score against ground truth</span>
-          <FilePick label="Upload truth CSV" disabled={!pred} onFile={scoreTruth} />
-        </div>
-        <div className="text-muted">Truth file: the same parts with 168h readings. It uses the file's labels if it has them, else {rule?.id ?? 'the labels-free rule'}.</div>
+      <Step n={3} title="Score" ready={!!pred} what={`The same parts with their 168 h readings. Uses the file's labels if it has them, else the rule ${rule?.id ?? 'for unlabelled files'}.`}
+        actions={<FilePick id="Upload truth CSV" label="Upload the truth" primary={!!pred && !score} disabled={!pred || busy} onFile={scoreTruth} />}>
         {score && (
-          <div className="space-y-2" data-testid="judge-score">
-            <div>Truth: <strong>{score.truth_source}</strong></div>
-            <MetricsBlock m={score} />
-            <div className="text-muted">Reproduce: <code className="text-main">{score.reproduce_with}</code></div>
+          <div className="rise" data-testid="judge-score">
+            <Score m={score} />
+            <div className="h-6" />
+            <More title="Reproduce this score without the website">
+              <p className="text-muted">Truth: {score.truth_source}</p>
+              <code className="mt-3 block overflow-x-auto rounded-md bg-ink px-4 py-3 text-sm text-white">{score.reproduce_with}</code>
+            </More>
           </div>
         )}
-      </section>
+      </Step>
     </div>
   );
 };

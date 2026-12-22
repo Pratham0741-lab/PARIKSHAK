@@ -23,6 +23,10 @@ Units come from, in priority order: an explicit override, the header (nA/uA/mA/A
 (uA, mA, ns). A reading whose median is implausible for an assumed canonical unit raises `needs_unit_confirmation`.
 Cells: blank, non-numeric or negative cells become NaN (never 0) and are listed in `issues` with their file line.
 A repeated part ID (or part+interval in long/tidy files) keeps the first row and rejects the rest.
+
+`read_table` reads the file as one table (part IDs unique in the file; judge mode and scoring need that).
+`read_lots` reads it lot by lot: every lot gets its own Table, so units, test conditions, medians and duplicate
+checks never mix lots, and two lots may use the same part ID.
 Parts missing a 0h or 24h value get `insufficient_data` (ingest imputes for display only and sends them to REVIEW).
 Parsing is streamed row by row with csv.reader over a text stream, so a large upload is never held as one string.
 """
@@ -35,7 +39,7 @@ import hashlib
 import io
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, TextIO, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, TextIO, Tuple
 
 import numpy as np
 import pandas as pd
@@ -252,12 +256,8 @@ class _HashingReader(io.TextIOBase):
         return s
 
 
-def read_table(source, default_parameter: Optional[str] = None,
-               unit_overrides: Optional[Dict[str, str]] = None) -> Table:
-    """Parse CSV text or a text stream. `default_parameter` names the parameter of bare interval columns
-    (T0, 0h); `unit_overrides` = {parameter: unit} takes precedence over units in the file."""
-    from ml_engine.conditions import normalise_parameter
-
+def _open_csv(source) -> Tuple[List[str], Iterator[Tuple[int, List[str]]], _HashingReader]:
+    """(header, data rows as (file line, cells) without blank and comment lines, hashing stream)."""
     stream = _HashingReader(_open(source))
     first = stream.readline()
     while first and not first.strip():
@@ -269,12 +269,94 @@ def read_table(source, default_parameter: Optional[str] = None,
     except csv.Error:
         dialect = csv.excel
 
-    def rows():
-        yield from csv.reader([first], dialect)
-        yield from csv.reader(stream, dialect)
+    header = next(csv.reader([first], dialect))
 
-    it = rows()
-    header = [h for h in next(it)]
+    def rows():
+        for line, r in enumerate(csv.reader(stream, dialect), start=2):
+            if any(x.strip() for x in r) and not r[0].lstrip().startswith("#"):
+                yield line, r
+
+    return header, rows(), stream
+
+
+def _cell(r: List[str], i: Optional[int]) -> str:
+    return r[i].strip() if i is not None and i < len(r) else ""
+
+
+def read_table(source, default_parameter: Optional[str] = None,
+               unit_overrides: Optional[Dict[str, str]] = None) -> Table:
+    """Parse CSV text or a text stream. `default_parameter` names the parameter of bare interval columns
+    (T0, 0h); `unit_overrides` = {parameter: unit} takes precedence over units in the file."""
+    header, rows, stream = _open_csv(source)
+    table = _parse_rows(header, rows, default_parameter, unit_overrides)
+    table.sha256 = stream.h.hexdigest()
+    return table
+
+
+@dataclass
+class LotRows:
+    """One lot of a file: its Table, or the reason it cannot be used."""
+    lot: Optional[str]           # name in the file; None if the file has no lot column (or it is empty)
+    first_line: int
+    n_rows: int
+    table: Optional[Table] = None
+    error: Optional[TableError] = None
+
+
+def read_lots(source, default_parameter: Optional[str] = None, unit_overrides: Optional[Dict[str, str]] = None
+              ) -> Tuple[List[LotRows], List[Tuple[int, str]], str]:
+    """Parse a file lot by lot: (lots in file order, rows without a lot as (line, part ID), sha256).
+
+    In a file that names lots, a row with an empty lot cell joins the lot its part ID is listed under if that is
+    exactly one lot (long/tidy files often fill the lot once per part); otherwise it is returned as unassigned,
+    because guessing a lot would distort that lot's statistics. Raises TableError if no lot is usable."""
+    header, rows, stream = _open_csv(source)
+    roles = [interpret_header(h, "leakage_current_ua").role for h in header]
+    lot_i = roles.index("lot") if "lot" in roles else None
+    id_i = roles.index("id") if "id" in roles else None
+    groups: Dict[Optional[str], List[Tuple[int, List[str]]]] = {}
+    lots_of_part: Dict[str, set] = {}
+    blank: List[Tuple[int, List[str]]] = []
+    for line, r in rows:
+        lot = _cell(r, lot_i)
+        if not lot:
+            blank.append((line, r))
+            continue
+        groups.setdefault(lot, []).append((line, r))
+        lots_of_part.setdefault(_cell(r, id_i), set()).add(lot)
+    unassigned: List[Tuple[int, str]] = []
+    if not groups:
+        groups[None] = blank
+    else:
+        for line, r in blank:
+            pid = _cell(r, id_i)
+            named = lots_of_part.get(pid, set()) if pid else set()
+            if len(named) == 1:
+                groups[next(iter(named))].append((line, r))
+            else:
+                unassigned.append((line, pid))
+
+    out: List[LotRows] = []
+    for lot, rs in groups.items():
+        rs.sort(key=lambda x: x[0])
+        entry = LotRows(lot, rs[0][0] if rs else 1, len(rs))
+        try:
+            entry.table = _parse_rows(header, rs, default_parameter, unit_overrides)
+        except TableError as exc:
+            entry.error = exc
+        out.append(entry)
+    errors = [e for e in out if e.error is not None]
+    if len(errors) == len(out):
+        if len({str(e.error) for e in errors}) == 1:
+            raise errors[0].error
+        raise TableError("; ".join(f"lot {e.lot}: {e.error}" for e in errors), errors[0].error.column_map)
+    return out, unassigned, stream.h.hexdigest()
+
+
+def _parse_rows(header: List[str], rows: Iterable[Tuple[int, List[str]]], default_parameter: Optional[str],
+                unit_overrides: Optional[Dict[str, str]]) -> Table:
+    from ml_engine.conditions import normalise_parameter
+
     issues: List[Dict[str, Any]] = []
     counts = {"rows_total": 0, "rows_rejected": 0, "duplicate_part_ids": 0, "non_numeric_cells": 0, "missing_cells": 0}
 
@@ -333,14 +415,8 @@ def read_table(source, default_parameter: Optional[str] = None,
     seen_ids: Dict[Any, int] = {}
     reading_cols = [(i, c) for i, c in enumerate(cols) if c.role == "reading"]
 
-    def cell(r: List[str], i: Optional[int]) -> str:
-        return r[i].strip() if i is not None and i < len(r) else ""
-
-    line = 1
-    for r in it:
-        line += 1
-        if not any(x.strip() for x in r) or r[0].lstrip().startswith("#"):
-            continue
+    cell = _cell
+    for line, r in rows:
         counts["rows_total"] += 1
         pid = cell(r, id_i)
         if not pid:
@@ -532,6 +608,6 @@ def read_table(source, default_parameter: Optional[str] = None,
     return Table(df=wide, params=params, layout=layout, has_labels=has_labels,
                  has_168h=bool(wide.loc[wide["interval_hours"] == 168, params].notna().any(axis=None)),
                  n_parts=int(wide["component_id"].nunique()), n_lots=int(wide["lot_id"].nunique()),
-                 issues=issues, sha256=stream.h.hexdigest(), column_map=column_map, units=units,
+                 issues=issues, column_map=column_map, units=units,
                  needs_unit_confirmation=bool(needs_confirm), conditions=conditions,
                  part_rows={str(k): int(v) for k, v in first_row.items()}, **counts)

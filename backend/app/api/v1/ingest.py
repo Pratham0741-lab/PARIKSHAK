@@ -1,25 +1,29 @@
 """
-CSV ingest endpoint: validates a new lot's readings, stores them (with imputation flags, never
-zero-filled), and screens the lot through Modules A and B with the persisted production model.
+CSV ingest endpoint: validates the readings of one or more new lots, stores them (with imputation flags,
+never zero-filled), and screens each lot through Modules A and B with the persisted production model.
+A file with several lots is stored as that many lots, all or none (one transaction).
 """
 
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from datetime import UTC, datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import insert, select
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.core.database import SessionLocal
 from backend.app.models import BurnInReading, Component, Lot, LotStatus
-from backend.app.services.ingest import PARAMETERS, parse_csv
+from backend.app.services.ingest import PARAMETERS, IngestResult, parse_csv
 from backend.app.services.screening_service import audit, model_for_parameters, screen_lot
 from data_engine.tabular import TO_CANONICAL
 from ml_engine.conditions import resolve_conditions
+from ml_engine.screening import ScreeningModel
 from ml_engine.verdict_engine import ScreeningVerdictEngine
 
 router = APIRouter(prefix="/ingest", tags=["Ingest"])
@@ -27,7 +31,8 @@ router = APIRouter(prefix="/ingest", tags=["Ingest"])
 
 class IngestRequest(BaseModel):
     csv: str = Field(..., min_length=1, description="CSV text (see backend/app/services/ingest.py for the format)")
-    lot_number: Optional[str] = Field(None, max_length=64, description="Lot number; generated if omitted")
+    lot_number: Optional[str] = Field(None, max_length=64, description=(
+        "Lot number; generated if omitted. For a file with several lots: a prefix for the lot names in the file"))
     wafer_id: Optional[str] = Field(None, max_length=64)
     actor: str = Field("QA Inspector", max_length=64, description="Who performed the ingest (audit log)")
     filename: Optional[str] = Field(None, max_length=255, description="Uploaded file name (provenance)")
@@ -42,21 +47,27 @@ class IngestRequest(BaseModel):
     units_confirmed: bool = Field(False, description="the user has confirmed the detected units")
 
 
+class IngestedLot(BaseModel):
+    lot_id: uuid.UUID
+    lot_number: str
+    parts_accepted: int
+    screening: Dict[str, Any]
+
+
 class IngestResponse(BaseModel):
+    """`lots` lists every stored lot. `lot_id`/`lot_number` name the first one; `screening` totals all of them."""
     lot_id: Optional[uuid.UUID]
     lot_number: Optional[str]
     validation: Dict[str, Any]
     screening: Optional[Dict[str, Any]] = None
+    lots: List[IngestedLot] = []
 
 
-def _ingest_sync(req: IngestRequest, parsed=None) -> IngestResponse:
-    parsed = parsed or parse_csv(req.csv, req.test_parameter, req.units)
-    if not parsed.ok or not parsed.parts:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=parsed.summary())
-    if parsed.needs_unit_confirmation and not req.units_confirmed:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
-            "message": "confirm the detected units (converted or implausible) and resubmit with units_confirmed=true",
-            "units": parsed.units})
+LOT_NUMBER_MAX = Lot.lot_number.type.length
+
+
+def _lot_conditions(req: IngestRequest, parsed: IngestResult) -> Tuple[Dict[str, Any], List[str]]:
+    """(conditions, names of the assumed ones) of one lot: request values override the file's."""
     supplied = {**parsed.conditions, **{k: getattr(req, k) for k in ("temperature_c", "test_parameter", "unit",
                                                                    "static_limit") if getattr(req, k) is not None}}
     if len(parsed.parameters_used) == 1 and not supplied.get("test_parameter"):
@@ -73,62 +84,121 @@ def _ingest_sync(req: IngestRequest, parsed=None) -> IngestResponse:
         conditions["static_limit"] = float(supplied["static_limit"]) * TO_CANONICAL[p][file_units[0]]
     if supplied.get("unit") and "unit" in assumed:
         assumed.remove("unit")
-    source_units = {q: sorted(u["detected"]) for q, u in parsed.units.items()}
-    model = model_for_parameters(parsed.parameters_used)  # fail before writing anything if there is no model
+    return conditions, assumed
+
+
+def _lot_numbers(req: IngestRequest, lots: List[IngestResult]) -> List[str]:
+    if len(lots) == 1:
+        return [req.lot_number or f"INGEST-{datetime.now(UTC):%Y%m%d-%H%M%S}"]
+    numbers = [f"{req.lot_number}-{r.lot_name}" if req.lot_number else str(r.lot_name) for r in lots]
+    too_long = [n for n in numbers if len(n) > LOT_NUMBER_MAX]
+    if too_long:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=(
+            f"lot number(s) longer than {LOT_NUMBER_MAX} characters: {', '.join(too_long[:5])}"))
+    return numbers
+
+
+def _total_screening(per_lot: List[Dict[str, Any]], numbers: List[str]) -> Dict[str, Any]:
+    if len(per_lot) == 1:
+        return per_lot[0]
+    verdicts: Counter = Counter()
+    for r in per_lot:
+        verdicts.update(r["verdicts"])
+    by_warning: Dict[str, List[str]] = {}
+    for n, r in zip(numbers, per_lot, strict=True):
+        if r["warning"]:
+            by_warning.setdefault(r["warning"], []).append(n)
+    return {"n_screened": sum(r["n_screened"] for r in per_lot),
+            "n_insufficient_data": sum(r["n_insufficient_data"] for r in per_lot), "verdicts": dict(verdicts),
+            "warning": " ".join(f"{', '.join(ns)}: {w}" for w, ns in by_warning.items()) or None}
+
+
+def _ingest_sync(req: IngestRequest, parsed=None) -> IngestResponse:
+    parsed = parsed or parse_csv(req.csv, req.test_parameter, req.units)
+    if not parsed.ok or not parsed.parts:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=parsed.summary())
+    if parsed.needs_unit_confirmation and not req.units_confirmed:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "message": "confirm the detected units (converted or implausible) and resubmit with units_confirmed=true",
+            "units": parsed.units})
+    lots = parsed.by_lot
+    # Everything that can fail is checked for every lot before anything is written.
+    conditions = [_lot_conditions(req, r) for r in lots]
+    models = [model_for_parameters(r.parameters_used) for r in lots]
+    numbers = _lot_numbers(req, lots)
     limits = ScreeningVerdictEngine.datasheet_limits()
-    lot_number = req.lot_number or f"INGEST-{datetime.now(UTC):%Y%m%d-%H%M%S}"
 
     with SessionLocal() as session:
-        if session.scalar(select(Lot.id).where(Lot.lot_number == lot_number)):
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Lot {lot_number} already exists")
-        lot = Lot(lot_number=lot_number, wafer_id=req.wafer_id, status=LotStatus.INGESTED, source="CSV_INGEST",
-                  **conditions, conditions_assumed=assumed, supplier=req.supplier or parsed.conditions.get("supplier"),
-                  source_detail={"kind": "UPLOADED", "file": req.filename or "(pasted CSV)",
-                                 "sha256": parsed.sha256, "rows": parsed.rows_total, "layout": parsed.layout,
-                                 "units_in_file": source_units, "units_confirmed": req.units_confirmed,
-                                 "parameters_used": parsed.parameters_used})
-        session.add(lot)
-        session.flush()
-
-        readings, comps = [], []
-        for pp in parsed.parts:
-            observed_breach = any(
-                v is not None and q not in pp.imputed.get(h, []) and v > limits[q]
-                for h, vals in pp.values.items() for q, v in vals.items()
-            )
-            cid = uuid.uuid4()
-            comps.append({"id": cid, "lot_id": lot.id, "serial_number": pp.part_id, "ground_truth_label": None,
-                          "ground_truth_flag": None, "is_datasheet_breached": observed_breach,
-                          "insufficient_data": pp.insufficient_data})
-            for h, vals in pp.values.items():
-                if all(vals[q] is None for q in PARAMETERS) or any(vals[q] is None for q in parsed.parameters_used):
-                    continue  # whole optional interval absent
-                readings.append({"id": uuid.uuid4(), "component_id": cid, "interval_hours": h,
-                                 **{q: vals[q] for q in PARAMETERS},
-                                 "imputed_fields": pp.imputed.get(h) or None})
-        for i in range(0, len(comps), 2000):  # bulk insert (10k+ part files)
-            session.execute(insert(Component), comps[i: i + 2000])
-        for i in range(0, len(readings), 5000):
-            session.execute(insert(BurnInReading), readings[i: i + 5000])
-        summary = parsed.summary()
-        summary["conditions"] = conditions
-        summary["conditions_assumed"] = assumed
-        audit(session, "INGEST", req.actor, "Lot ingested",
-              f"{lot_number}: {summary['parts_accepted']} parts accepted, {summary['rows_rejected']} rows rejected, "
-              f"{summary['imputed_cells']} cells imputed, {summary['insufficient_data_parts']} parts with insufficient data",
-              lot_id=lot.id, payload={k: v for k, v in summary.items() if k != "issues"})
-
-        screening = screen_lot(session, lot.id, model)
-        lot.status = LotStatus.SCREENED
-        audit(session, "MODEL", "screening-pipeline", "Lot screened",
-              f"{lot_number}: {screening['n_screened']} parts screened with the production model "
-              f"(verdicts {screening['verdicts']})", lot_id=lot.id, payload=screening)
+        existing = session.scalars(select(Lot.lot_number).where(Lot.lot_number.in_(numbers))).all()
+        if existing:
+            verb = "already exists" if len(existing) == 1 else "already exist"
+            hint = " (nothing was stored; enter a lot number to use it as a prefix)" if len(lots) > 1 else ""
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail=f"Lot {', '.join(sorted(existing))} {verb}{hint}")
+        stored = [_store_lot(session, req, r, n, *c, m, limits)
+                  for r, n, c, m in zip(lots, numbers, conditions, models, strict=True)]
         session.commit()
-        return IngestResponse(lot_id=lot.id, lot_number=lot_number, validation=summary, screening=screening)
+
+    summary = parsed.summary()
+    if len(lots) == 1:
+        summary["conditions"], summary["conditions_assumed"] = conditions[0]
+    for entry, (cond, assumed) in zip(summary["lots"], conditions if parsed.lots else [], strict=True):
+        entry["conditions"], entry["conditions_assumed"] = cond, assumed
+    return IngestResponse(lot_id=stored[0].lot_id, lot_number=stored[0].lot_number, validation=summary,
+                          screening=_total_screening([x.screening for x in stored], numbers), lots=stored)
+
+
+def _store_lot(session: Session, req: IngestRequest, parsed: IngestResult, lot_number: str,
+               conditions: Dict[str, Any], assumed: List[str], model: ScreeningModel,
+               limits: Dict[str, float]) -> IngestedLot:
+    """Adds one lot with its parts, readings and audit events to the open transaction, and screens it."""
+    source_units = {q: sorted(u["detected"]) for q, u in parsed.units.items()}
+    lot = Lot(lot_number=lot_number, wafer_id=req.wafer_id, status=LotStatus.INGESTED, source="CSV_INGEST",
+              **conditions, conditions_assumed=assumed, supplier=req.supplier or parsed.conditions.get("supplier"),
+              source_detail={"kind": "UPLOADED", "file": req.filename or "(pasted CSV)", "lot_in_file": parsed.lot_name,
+                             "sha256": parsed.sha256, "rows": parsed.rows_total, "layout": parsed.layout,
+                             "units_in_file": source_units, "units_confirmed": req.units_confirmed,
+                             "parameters_used": parsed.parameters_used})
+    session.add(lot)
+    session.flush()
+
+    readings, comps = [], []
+    for pp in parsed.parts:
+        observed_breach = any(
+            v is not None and q not in pp.imputed.get(h, []) and v > limits[q]
+            for h, vals in pp.values.items() for q, v in vals.items()
+        )
+        cid = uuid.uuid4()
+        comps.append({"id": cid, "lot_id": lot.id, "serial_number": pp.part_id, "ground_truth_label": None,
+                      "ground_truth_flag": None, "is_datasheet_breached": observed_breach,
+                      "insufficient_data": pp.insufficient_data})
+        for h, vals in pp.values.items():
+            if all(vals[q] is None for q in PARAMETERS) or any(vals[q] is None for q in parsed.parameters_used):
+                continue  # whole optional interval absent
+            readings.append({"id": uuid.uuid4(), "component_id": cid, "interval_hours": h,
+                             **{q: vals[q] for q in PARAMETERS},
+                             "imputed_fields": pp.imputed.get(h) or None})
+    for i in range(0, len(comps), 2000):  # bulk insert (10k+ part files)
+        session.execute(insert(Component), comps[i: i + 2000])
+    for i in range(0, len(readings), 5000):
+        session.execute(insert(BurnInReading), readings[i: i + 5000])
+    summary = {**parsed.summary(), "conditions": conditions, "conditions_assumed": assumed}
+    audit(session, "INGEST", req.actor, "Lot ingested",
+          f"{lot_number}: {summary['parts_accepted']} parts accepted, {summary['rows_rejected']} rows rejected, "
+          f"{summary['imputed_cells']} cells imputed, {summary['insufficient_data_parts']} parts with insufficient data",
+          lot_id=lot.id, payload={k: v for k, v in summary.items() if k != "issues"})
+
+    screening = screen_lot(session, lot.id, model)
+    lot.status = LotStatus.SCREENED
+    audit(session, "MODEL", "screening-pipeline", "Lot screened",
+          f"{lot_number}: {screening['n_screened']} parts screened with the production model "
+          f"(verdicts {screening['verdicts']})", lot_id=lot.id, payload=screening)
+    session.flush()
+    return IngestedLot(lot_id=lot.id, lot_number=lot_number, parts_accepted=len(parsed.parts), screening=screening)
 
 
 @router.post("", response_model=IngestResponse, status_code=status.HTTP_201_CREATED,
-             summary="Validate, store and screen a new lot from CSV")
+             summary="Validate, store and screen the lot(s) of a CSV")
 async def ingest_csv(req: IngestRequest) -> IngestResponse:
     try:
         return await run_in_threadpool(_ingest_sync, req)

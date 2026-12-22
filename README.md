@@ -17,7 +17,7 @@ does not match a fresh run.
 ```bash
 docker compose up -d burnin_postgres       # PostgreSQL on :5433
 pip install -r requirements-dev.txt        # pinned; Python 3.11
-python scripts/bootstrap.py --no-server    # migrate, seed 10 lots x 100 parts (seed 42), run screening
+python scripts/bootstrap.py --no-server    # migrate, seed 40 lots x 100 parts (seed 42), run screening
 cd frontend && npm ci && cd ..
 make dev                                   # API http://localhost:8000/docs, UI http://localhost:8080
 ```
@@ -31,7 +31,8 @@ Checks against the running stack:
 ```bash
 scripts/smoke_test.sh                       # health, ingest, predictions/explanations/decisions,
                                             # 30 uA-in-10 uA injection, 24h perturbation, restart persistence
-cd frontend && node scripts/screenshots.mjs # all 8 screens -> reports/screenshots/*.png; fails on
+cd frontend && npx playwright install chromium # once
+cd frontend && node scripts/screenshots.mjs # all 9 screens -> reports/screenshots/*.png; fails on
                                             # error banners, console errors, failed requests, stale values
 ```
 
@@ -64,7 +65,10 @@ shared with judge mode):
 - matches headers case-insensitively and fuzzily (`Iddq_0h`, `I_0`, `T0`, `leakage (nA) @ 24 h`);
 - converts nA/uA/mA and ps/ns/us to canonical units. A converted or implausible unit must be confirmed in the UI;
 - lists every issue with its file line;
-- parses row by row, so it is tested on 10k+ parts.
+- parses row by row, so it is tested on 10k+ parts;
+- splits a file that lists several lots: each lot is parsed (units, conditions, medians, duplicate IDs), stored and
+  screened on its own, all or none. Lots keep their names from the file; a lot number given with such a file becomes
+  a prefix. Rows whose lot is unknown are rejected and listed. `examples/judge/test.csv` is a multi-lot file to try.
 
 Missing cells are imputed with the lot median and flagged (never zero-filled), and parts missing a
 0h/24h value are sent to REVIEW without a model score. `examples/ingest_messy.csv`
@@ -100,7 +104,7 @@ lot median), Module B's TreeSHAP contributions (LightGBM `pred_contrib`), the sa
 derivation, the prediction interval and the static-limit status, rendered into a plain-language
 justification (`ml_engine/explain.py`, `GET /api/v1/components/{id}/explain`).
 
-**Judge mode** (UI screen "Judge", `/api/v1/judge/*`, `ml_engine/judge.py`):
+**Judge mode** (UI: Proof → "Test it on your file", `/api/v1/judge/*`, `ml_engine/judge.py`):
 1. Train on an uploaded file with 168h readings (`POST /judge/train`, background job). Labels are
    optional; if present they are used only to choose thresholds on out-of-fold predictions. Without
    labels, the labels-free rule LFR-1 (`evaluation/rules.py`: static limit, lot-relative drift or
@@ -135,7 +139,11 @@ tests/          pytest suite (isolated test database)
 - Data is synthetic. In the generator, `LATE_DRIFT` parts are indistinguishable from normal parts
   at 24h by construction, so no 0h/24h method can reliably catch them. Their held-out catch rate is
   reported separately in the evaluation report.
-- The dataset has 10 lots. Lot-grouped CV folds are small, and the chosen thresholds vary between
-  folds (listed per fold in the report).
+- Precision is low at the default 20 : 1 cost: on held-out lots more than half of the normal parts are flagged,
+  and the total cost is only moderately below flagging every part (both are in the evaluation report).
+- The default dataset has 40 lots. The chosen thresholds, Module B's k in particular, still vary between folds
+  (listed per fold in the report).
+- Lots of fewer than 10 parts are screened, but with a warning: a median and MAD over so few parts say little.
+- There is no user login. The inspector ID on a disposition is whatever was typed, so run it on a trusted network.
 - Module B forecasts for parts far outside the training range (e.g. extreme early drift) can
   overshoot. The conformal interval widens for such parts.

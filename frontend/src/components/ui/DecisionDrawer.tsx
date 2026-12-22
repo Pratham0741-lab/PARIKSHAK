@@ -6,9 +6,9 @@ import { PartStatus } from '../../data/types';
 import { Button } from './primitives';
 
 const OPTIONS: { status: PartStatus; label: string; hint: string; cls: string }[] = [
-  { status: 'Accept', label: 'PASS (accept part)', hint: 'Release the part', cls: 'text-accept' },
-  { status: 'Review', label: 'REVIEW (re-test)', hint: 'Keep under review / re-test', cls: 'text-review' },
-  { status: 'Reject', label: 'REJECT (quarantine)', hint: 'Remove the part from the lot', cls: 'text-reject' },
+  { status: 'Accept', label: 'Pass', hint: 'Release the part', cls: 'text-pass' },
+  { status: 'Review', label: 'Review', hint: 'Hold and test again', cls: 'text-review' },
+  { status: 'Reject', label: 'Reject', hint: 'Take it out of the lot', cls: 'text-reject' },
 ];
 
 /** Every disposition change (single, bulk or keyboard) goes through this drawer: a mandatory written comment and
@@ -46,42 +46,42 @@ export const DecisionDrawer: React.FC = () => {
   return (
     <Dialog.Root open={decisionDialog.open} onOpenChange={o => !o && closeDecisionDialog()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-navy/40 z-50" />
-        <Dialog.Content className="fixed right-0 top-0 h-full w-[440px] max-w-full bg-workspace border-l border-hairline z-50 p-6 flex flex-col gap-4 focus:outline-none"
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-ink/40" />
+        <Dialog.Content className="fixed right-0 top-0 h-full w-[460px] max-w-full overflow-auto bg-surface z-50 p-8 flex flex-col gap-6 focus:outline-none"
           data-testid="decision-drawer">
           <div className="flex items-center justify-between">
-            <Dialog.Title className="text-card font-semibold text-main">Review decision</Dialog.Title>
-            <Dialog.Close aria-label="Close" className="text-muted hover:text-main"><X size={18} /></Dialog.Close>
+            <Dialog.Title className="headline !text-[30px]">Your decision</Dialog.Title>
+            <Dialog.Close aria-label="Close" className="text-muted hover:text-ink"><X size={18} /></Dialog.Close>
           </div>
-          <Dialog.Description className="text-sm text-muted">
-            {serials.length === 1 ? <>Part <strong className="text-main">{serials[0]}</strong></> : <><strong className="text-main">{serials.length}</strong> parts: {serials.slice(0, 6).join(', ')}{serials.length > 6 ? ', …' : ''}</>}
-            {mode === 'offline' && <span className="text-review"> · offline demo: not persisted</span>}
+          <Dialog.Description className="-mt-3 text-muted">
+            {serials.length === 1 ? <>Part <strong className="text-ink">{serials[0]}</strong></> : <><strong className="text-ink">{serials.length}</strong> parts: {serials.slice(0, 6).join(', ')}{serials.length > 6 ? ', …' : ''}</>}
+            {mode === 'offline' && <span className="text-review"> Offline demo: this is not saved.</span>}
           </Dialog.Description>
           <fieldset>
-            <legend className="text-sm font-semibold text-main mb-2">Disposition</legend>
+            <legend className="sr-only">Decision</legend>
             <div role="radiogroup" className="flex flex-col gap-2">
               {OPTIONS.map(o => (
-                <label key={o.status} className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer ${status === o.status ? 'border-navy bg-panel' : 'border-hairline'}`}>
-                  <input type="radio" name="disposition" value={o.status} checked={status === o.status} onChange={() => setStatus(o.status)} className="mt-1" />
-                  <span><span className={`font-semibold ${o.cls}`}>{o.label}</span><span className="block text-xs text-muted">{o.hint}</span></span>
+                <label key={o.status} className={`flex items-start gap-3 px-4 py-3 rounded-md border cursor-pointer ${status === o.status ? 'border-ink bg-wash' : 'border-line hover:border-ink'}`}>
+                  <input type="radio" name="disposition" value={o.status} checked={status === o.status} onChange={() => setStatus(o.status)} className="mt-1.5 accent-[var(--ink)]" />
+                  <span><span className={`font-semibold ${o.cls}`}>{o.label}</span><span className="block text-muted">{o.hint}</span></span>
                 </label>
               ))}
             </div>
           </fieldset>
-          <label className="text-sm font-semibold text-main">Inspector ID
-            <input value={inspector} onChange={e => setInspector(e.target.value)} placeholder="badge ID"
-              className="mt-1 block w-full rounded-lg border border-hairline px-3 py-2 font-normal focus:outline-none focus:border-navy" />
+          <label className="font-semibold">Inspector ID
+            <input value={inspector} onChange={e => setInspector(e.target.value)} placeholder="Your badge ID"
+              className="field mt-1.5 block w-full font-normal" />
           </label>
-          <label className="text-sm font-semibold text-main">Engineering justification <span className="font-normal text-muted">(required, at least {MIN_COMMENT_LENGTH} characters)</span>
+          <label className="font-semibold">Reason <span className="font-normal text-muted">(at least {MIN_COMMENT_LENGTH} characters)</span>
             <textarea autoFocus value={comment} onChange={e => setComment(e.target.value)} rows={5} data-testid="decision-comment"
-              className="mt-1 block w-full rounded-lg border border-hairline p-3 font-normal focus:outline-none focus:border-navy" />
+              className="field mt-1.5 block w-full font-normal" />
           </label>
-          {error && <div className="text-sm text-reject" role="alert">{error}</div>}
+          {error && <div className="text-reject" role="alert">{error}</div>}
           <div className="mt-auto flex justify-end gap-2">
             <Button onClick={closeDecisionDialog}>Cancel</Button>
             <Button variant="primary" onClick={onSubmit} disabled={tooShort || busy}>{busy ? 'Saving…' : 'Record decision'}</Button>
           </div>
-          <p className="text-xs text-muted">The decision, comment and inspector ID are written to the audit log.</p>
+          <p className="text-sm text-muted">Saved to the audit log with your ID and reason.</p>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const UI = process.argv[2] ?? 'http://localhost:8080';
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), process.argv[3] ?? '../../reports/screenshots/reskin');
 mkdirSync(OUT, { recursive: true });
-const ROUTES = [['overview', '/'], ['lot', '/lot'], ['part', '/part'], ['review', '/review'], ['trends', '/trends'], ['model', '/model'], ['ingest', '/ingest'], ['reports', '/reports']];
+const ROUTES = [['overview', '/'], ['lot', '/lot'], ['part', '/part'], ['review', '/review'], ['trends', '/trends'], ['model', '/model'], ['judge', '/judge'], ['ingest', '/ingest'], ['reports', '/reports']];
 
 const browser = await chromium.launch();
 let bad = false;
@@ -23,9 +23,9 @@ for (const [w, h] of [[1440, 900], [1280, 800]]) {
     page.on('console', onC); page.on('pageerror', onE); page.on('response', onR);
     await page.goto(UI + path, { waitUntil: 'networkidle' });
     await page.waitForTimeout(2500);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const overflow = await page.evaluate(() => Math.max(document.documentElement.scrollWidth - window.innerWidth, (el => el.scrollWidth - el.clientWidth)(document.querySelector('.scroller'))));
     const banner = await page.locator('[role=alert]').allInnerTexts();
-    if (w === 1440) await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: true });
+    if (w === 1440) await page.screenshot({ path: `${OUT}/${name}.png` });
     page.off('console', onC); page.off('pageerror', onE); page.off('response', onR);
     const problems = [...errs, ...(overflow > 0 ? [`horizontal overflow ${overflow}px`] : []), ...banner.map(b => `alert: ${b.slice(0, 120)}`)];
     if (problems.length) bad = true;

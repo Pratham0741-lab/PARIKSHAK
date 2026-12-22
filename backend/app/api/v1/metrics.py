@@ -8,17 +8,19 @@ Parts without ground truth (e.g. ingested production lots) are excluded and coun
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, Dict, List, Literal, Optional
 
 import numpy as np
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from backend.app.core.config import settings
 from backend.app.core.database import get_async_db
 from backend.app.models.component import Component
+from backend.app.models.prediction import ModelPrediction
+from backend.app.models.reading import BurnInReading
 from backend.app.models.run import ScreeningRun
 from backend.app.schemas.metrics import BenchmarkMetricsResponse, CostCurveResponse
 from evaluation.cost import CostConfig, cost_report
@@ -37,27 +39,42 @@ def _cost(fn_cost: Optional[float], fp_cost: Optional[float]) -> CostConfig:
     return CostConfig.from_settings(fn_cost=fn_cost, fp_cost=fp_cost)
 
 
-async def _labelled_rows(db: AsyncSession) -> Dict[str, Any]:
-    comps = (
-        await db.execute(select(Component).options(selectinload(Component.prediction), selectinload(Component.readings)))
-    ).scalars().all()
-    rows = []
-    no_truth = 0
-    for c in comps:
-        if c.prediction is None:
-            continue
-        if c.ground_truth_flag is None:
-            no_truth += 1
-            continue
-        rows.append(c)
-    return {"rows": rows, "total": len(comps), "no_truth": no_truth}
+_PREDICTION_COLUMNS = ("module_a_score", "module_b_score", "pred_leakage_168h", "pred_iddq_168h", "pred_delay_168h",
+                       "cv_fold", "verdict")
+_READING_COLUMNS = ("interval_hours", "leakage_current_ua", "iddq_ma", "propagation_delay_ns")
+
+
+async def _labelled_rows(db: AsyncSession, leakage_interval: bool = False) -> Dict[str, Any]:
+    """Every screened part that has ground truth, with its prediction and readings. Only the columns the metrics
+    use are read, as plain rows: building ORM objects for every part and reading took seconds per request."""
+    pred_cols: Dict[str, Any] = {c: getattr(ModelPrediction, c) for c in _PREDICTION_COLUMNS}
+    if leakage_interval:
+        pred_cols["leakage_interval"] = ModelPrediction.details["prediction_interval"]["per_parameter"]["leakage_current_ua"]
+    parts = (await db.execute(
+        select(Component.id, Component.ground_truth_flag, ModelPrediction.id, *pred_cols.values())
+        .outerjoin(ModelPrediction, ModelPrediction.component_id == Component.id)
+    )).all()
+    screened = [r for r in parts if r[2] is not None]
+    readings: Dict[Any, List[SimpleNamespace]] = {}
+    for cid, *vals in (await db.execute(
+        select(BurnInReading.component_id, *(getattr(BurnInReading, c) for c in _READING_COLUMNS))
+        .join(Component, Component.id == BurnInReading.component_id)
+        .where(Component.ground_truth_flag.is_not(None))
+    )).all():
+        readings.setdefault(cid, []).append(SimpleNamespace(**dict(zip(_READING_COLUMNS, vals, strict=True))))
+    rows = [
+        SimpleNamespace(ground_truth_flag=r[1], readings=readings.get(r[0], []),
+                        prediction=SimpleNamespace(**dict(zip(pred_cols, r[3:], strict=True))))
+        for r in screened if r[1] is not None
+    ]
+    return {"rows": rows, "total": len(parts), "no_truth": len(screened) - len(rows)}
 
 
 async def _latest_run(db: AsyncSession) -> Optional[ScreeningRun]:
     return (await db.execute(select(ScreeningRun).order_by(ScreeningRun.created_at.desc()).limit(1))).scalars().first()
 
 
-def _verdict(c: Component) -> str:
+def _verdict(c: SimpleNamespace) -> str:
     v = c.prediction.verdict
     return v.value if hasattr(v, "value") else str(v)
 
@@ -124,7 +141,7 @@ async def get_benchmark_metrics(
     )
 
 
-def _forced(c: Component, limits: Dict[str, float]) -> bool:
+def _forced(c: SimpleNamespace, limits: Dict[str, float]) -> bool:
     """Specification rules: observed (0h/24h) or forecast (168h) datasheet breach."""
     p = c.prediction
     if p.pred_leakage_168h is not None and (
@@ -227,12 +244,12 @@ async def model_report(db: AsyncSession = Depends(get_async_db)) -> Dict[str, An
     # Predicted vs actual 168h leakage for the labelled parts (out-of-fold predictions), with the 90% interval
     # and the linear-extrapolation baseline.
     points = []
-    for c in (await _labelled_rows(db))["rows"]:
+    for c in (await _labelled_rows(db, leakage_interval=True))["rows"]:
         p = c.prediction
         r = {x.interval_hours: x.leakage_current_ua for x in c.readings}
         if p.pred_leakage_168h is None or r.get(168) is None or r.get(0) is None or r.get(24) is None:
             continue
-        iv = (((p.details or {}).get("prediction_interval") or {}).get("per_parameter") or {}).get("leakage_current_ua") or {}
+        iv = p.leakage_interval or {}
         points.append({"pred": round(p.pred_leakage_168h, 4), "actual": round(r[168], 4),
                        "lo": iv.get("lower"), "hi": iv.get("upper"), "linear": round(r[0] + 7.0 * (r[24] - r[0]), 4)})
     return {

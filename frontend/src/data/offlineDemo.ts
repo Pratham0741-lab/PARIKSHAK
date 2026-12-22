@@ -92,8 +92,8 @@ export function screenOffline(parts: { partId: string; readings: Reading[] }[], 
     const bFlag = rate[i] >= safety;
     const breach = forecast[i] >= staticLimitUa;
     const status: PartStatus = breach || (aFlag && bFlag) ? 'Reject' : aFlag || bFlag ? 'Review' : 'Accept';
-    const reason = breach ? 'Linear forecast reaches static limit' : aFlag && bFlag ? 'Lot outlier and drift above slope'
-      : aFlag ? 'Lot outlier (demo rule)' : bFlag ? 'Drift above lot slope (demo rule)' : 'Within demo rules';
+    const reason = breach ? 'Straight-line forecast reaches the limit (demo rule)' : aFlag && bFlag ? 'Unlike its lot, and drifting (demo rule)'
+      : aFlag ? 'Unlike its lot (demo rule)' : bFlag ? 'Drifting faster than its lot (demo rule)' : 'Behaves like its lot (demo rule)';
     const prediction: Prediction = {
       partId: p.partId,
       source: 'offline-demo',

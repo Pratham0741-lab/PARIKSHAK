@@ -78,7 +78,7 @@ describe('HttpApi mapping (backend is the source of truth)', () => {
     const decided = mapPart(dto('C', 'REJECT', { disposition: 'ACCEPTED', original_verdict: 'REJECT', inspector_id: 'QA-7', inspector_notes: 'retested ok', reviewed_at: '2026-09-30T01:00:00Z' }));
     expect(decided.part.status).toBe('Accept');
     expect(decided.part.statusSource).toBe('inspector');
-    expect(reasonFromVerdict('RULE_MODULE_A: long text')).toBe('Lot outlier (Module A)');
+    expect(reasonFromVerdict('RULE_MODULE_A: long text')).toBe('Unlike its lot');
   });
 
   it('changing the backend output changes what the UI model contains', () => {
