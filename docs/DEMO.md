@@ -24,8 +24,8 @@ From then on, recording a decision or adding a lot asks for the badge and PIN. W
 
 | Time | Screen | Do | Say |
 |---|---|---|---|
-| 0:00 | **Lot** | Point at the picture of the lot | "Burn-in takes 168 hours. We decide after 24. Every dot is a part, and the red ones don't belong with the others." |
-| 0:45 | **Part** | Click a hot part | "It passes the datasheet limit. A normal screen would ship it. We compare it with its own lot, and forecast where it will be at 168 hours." |
+| 0:00 | **Lot** | Point at the picture of the lot | "Burn-in takes 168 hours. After 24 we already know which parts to look at first. Every dot is a part, and the red ones look wrong for this lot." |
+| 0:45 | **Part** | Click a hot part | "It passes the datasheet limit. The datasheet alone would pass it. We compare it with its own lot, and forecast where it will be at 168 hours." |
 | 1:30 | **Part** | Press **Show what really happened** | "The model never saw these two readings. The forecast range was fixed before we looked." |
 | 2:00 | **Part** | Open **Show the maths** | "Every flag can be traced: how far from the lot, how fast it moves, which readings drove the forecast." |
 | 2:30 | **Review** | Press **Decide**, choose, write a reason | "The model proposes, the inspector decides. The reason goes to the audit log, under a badge that was checked." |
@@ -36,6 +36,9 @@ From then on, recording a decision or adding a lot asks for the badge and PIN. W
 
 **Why do you flag good parts?** One missed defect costs as much as 20 needless re-tests. Change the cost on the Proof
 screen and the picture changes with it. At 1 : 1 the model would flag far fewer parts and miss far more.
+
+**Is every red part really bad?** No. On our test lots about one rejected part in three is truly defective, against one in ten
+of all parts. Red means "look here first". The inspector decides.
 
 **What can it not catch?** Parts that start drifting only after 24 hours. Their first two readings look like any other
 part's, so no method that sees only 0 h and 24 h can find them. The evaluation report lists them separately.

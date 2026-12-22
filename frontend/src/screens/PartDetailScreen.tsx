@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Check, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useStore } from '../store/useStore';
@@ -33,7 +33,8 @@ const CheckRow: React.FC<{ title: string; bad: boolean; children: React.ReactNod
   </li>
 );
 
-const HEADLINE: Record<Verdict, string> = { REJECT: 'should not fly', REVIEW: 'needs a second look', PASS: 'behaves like its lot' };
+// A verdict is a screening result, not proof of a defect: say what was seen, never that the part is bad.
+const HEADLINE: Record<Verdict, string> = { REJECT: 'looks wrong for its lot', REVIEW: 'needs a second look', PASS: 'behaves like its lot' };
 
 export const PartDetailScreen: React.FC = () => {
   const { id } = useParams();
@@ -43,11 +44,20 @@ export const PartDetailScreen: React.FC = () => {
   const [revealed, setRevealed] = useState(false);
   const [picked, setPicked] = useState<Param | null>(null);
 
-  // URL -> selection, and selection (J/K, arrows) -> URL
-  useEffect(() => { if (id && parts.some(p => p.partId === partId) && selectedPartId !== partId) selectPart(partId as string); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The URL wins when it changes (a click, a link, Back) and once its lot has loaded. Only after that does a
+  // new selection (J/K, arrows) change the URL. The selection is read fresh: it may have changed since this render.
+  const syncedId = useRef<string | null>(null);
   useEffect(() => {
-    if (selectedPartId && selectedPartId !== partId) navigate(`/part/${encodeURIComponent(selectedPartId)}`, { replace: true });
-  }, [selectedPartId]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!id || !partId) return;
+    const selected = useStore.getState().selectedPartId;
+    if (syncedId.current !== id) {
+      if (!parts.some(p => p.partId === partId)) return;
+      syncedId.current = id;
+      if (selected !== partId) selectPart(partId);
+    } else if (selected && selected !== partId) {
+      navigate(`/part/${encodeURIComponent(selected)}`, { replace: true });
+    }
+  }, [id, partId, parts, selectedPartId, selectPart, navigate]);
   useEffect(() => { setRevealed(false); setPicked(null); }, [partId]);
 
   const part = parts.find(p => p.partId === partId) ?? null;

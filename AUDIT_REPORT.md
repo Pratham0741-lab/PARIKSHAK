@@ -426,4 +426,5 @@ On these files judge mode does **not** beat flagging every part. At 20:1 cost, w
 - Latent parts with no 24h signal cannot be caught from 0h/24h readings, by construction of the data.
 - Held-out precision is low at the 20:1 cost ratio (see the evaluation report). The data is synthetic throughout.
 - Sign-in covers writing only; reading is open and the API has no TLS of its own.
-- The CI workflow has not run on GitHub yet.
+- A REJECT is a screening result, not proof: about a third of rejected parts in the held-out lots are truly defective
+  (164 of 496). The screens say "looks wrong for its lot", not that a part is bad.

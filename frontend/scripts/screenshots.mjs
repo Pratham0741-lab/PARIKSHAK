@@ -86,6 +86,38 @@ for (const screen of SCREENS) {
   results.push({ screen, errorBanner, loading, empty, stale, consoleErrors, failed });
 }
 
+// Opening a part must show that part: by click, by J and by a direct link.
+{
+  const consoleErrors = [];
+  const failed = [];
+  const stale = [];
+  page.on('console', m => m.type() === 'error' && consoleErrors.push(m.text()));
+  page.on('response', r => r.status() >= 400 && failed.push(`${r.status()} ${r.url()}`));
+  const shows = async (serial, how) => {
+    await page.locator('h1', { hasText: serial }).waitFor({ timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(400); // a wrong redirect would come right after
+    const h1 = await page.locator('h1').innerText();
+    if (!h1.startsWith(`${serial} `) || !page.url().endsWith(serial)) stale.push(`${how}: wanted ${serial}, got "${h1}" at ${page.url()}`);
+  };
+  await page.goto(UI, { waitUntil: 'networkidle' });
+  const row = page.locator('[data-testid="priority-alerts"] button').last();
+  const serial = await row.locator('span').nth(1).innerText();
+  await row.click();
+  await shows(serial, 'click on the lot screen');
+  const link = page.url();
+  await page.keyboard.press('j');
+  await page.waitForTimeout(600);
+  if (page.url() === link) stale.push('J did not open the next part');
+  await page.goto(link, { waitUntil: 'networkidle' });
+  await shows(serial, 'direct link');
+  await page.goto(`${UI}/review`, { waitUntil: 'networkidle' });
+  const cell = page.locator('[data-testid="queue-table"] [role="rowgroup"] [role="row"]').nth(1);
+  const reviewed = (await cell.innerText()).match(/SN\d+/)?.[0];
+  await cell.getByText(reviewed).click();
+  await shows(reviewed, 'click on the review screen');
+  results.push({ screen: 'open-part', errorBanner: false, loading: false, empty: [], stale, consoleErrors, failed });
+}
+
 // Judge flow: predict from examples/judge/test.csv, score against examples/judge/truth.csv, and check that
 // the UI shows exactly the numbers the scoring API returns for the same files.
 if (judgeModel) {
@@ -154,7 +186,7 @@ for (const r of results) {
   const notes = [...problems];
   if (r.loading) notes.push('still shows "Loading"');
   if (r.empty.length) notes.push(`empty-state text: ${r.empty.join(', ')}`);
-  console.log(`${r.screen.padEnd(11)} ${notes.length ? notes.join('; ') : 'OK'}  -> reports/screenshots/${r.screen}.png`);
+  console.log(`${r.screen.padEnd(11)} ${notes.length ? notes.join('; ') : 'OK'}  ${r.screen === 'open-part' ? '' : `-> reports/screenshots/${r.screen}.png`}`);
 }
 console.log(`data-source tag on every screen: "${expectedTag}" (your-file screen: also its own files); recompute on the proof screen: ${recomputeNote || 'not run'}`);
 process.exit(bad ? 1 : 0);

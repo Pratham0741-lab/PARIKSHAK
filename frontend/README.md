@@ -79,7 +79,7 @@ accounts, and a badge and PIN form once it has. The session token lives in the b
 
 | Route | Menu | What it shows |
 |---|---|---|
-| `/` | Lot | How many parts should not fly, every part as a dot on the heat scale, "Run burn-in" from 0 to 168 h |
+| `/` | Lot | How many parts look wrong for the lot, every part as a dot on the heat scale, "Run burn-in" from 0 to 168 h |
 | `/lot` | Lot | The lot in numbers: median and MAD per interval, outlier threshold what-if |
 | `/part`, `/part/:id` | Lot | One part: readings, forecast and range, three checks, the maths behind them, the decision |
 | `/review` | Review | Flagged parts, worst first, with bulk decisions |

@@ -45,8 +45,8 @@ export const OverviewScreen: React.FC = () => {
 
   if (!activeLot) return <EmptyState title="No lot yet" reason="Add a CSV of burn-in readings to start." action={<Button variant="primary" onClick={() => navigate('/ingest')}>Add a lot</Button>} />;
   const open = (id: string) => navigate(`/part/${encodeURIComponent(id)}`);
-  const title = n.REJECT + n.REVIEW === 0 ? `All ${int(parts.length)} parts pass.`
-    : <>{n.REJECT > 0 && <>{int(n.REJECT)} of {int(parts.length)} parts should not fly.</>}{n.REJECT === 0 && <>{plural(n.REVIEW, 'part')} of {int(parts.length)} need a second look.</>}</>;
+  const title = n.REJECT + n.REVIEW === 0 ? `Nothing stands out in these ${int(parts.length)} parts.`
+    : <>{n.REJECT > 0 && <>{int(n.REJECT)} of {int(parts.length)} parts {n.REJECT === 1 ? 'looks' : 'look'} wrong for this lot.</>}{n.REJECT === 0 && <>{plural(n.REVIEW, 'part')} of {int(parts.length)} need a second look.</>}</>;
 
   return (
     <div data-testid="overview">
