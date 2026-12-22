@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from backend.app.core.auth import require_inspector
 from backend.app.core.database import SessionLocal
 from backend.app.models import BurnInReading, Component, InspectorAccount, Lot, LotStatus
+from backend.app.services import alerts
 from backend.app.services.ingest import PARAMETERS, IngestResult, parse_csv
 from backend.app.services.screening_service import audit, model_for_parameters, screen_lot
 from data_engine.tabular import TO_CANONICAL
@@ -133,12 +134,19 @@ def _ingest_sync(req: IngestRequest, parsed=None) -> IngestResponse:
         existing = session.scalars(select(Lot.lot_number).where(Lot.lot_number.in_(numbers))).all()
         if existing:
             verb = "already exists" if len(existing) == 1 else "already exist"
-            hint = " (nothing was stored; enter a lot number to use it as a prefix)" if len(lots) > 1 else ""
+            hint = (" (nothing was stored; enter a lot number to use it as a prefix)" if len(lots) > 1
+                    else ". To add its 96 h or 168 h readings, open the lot's report")
             raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                 detail=f"Lot {', '.join(sorted(existing))} {verb}{hint}")
-        stored = [_store_lot(session, req, r, n, *c, m, limits)
+        events: List[Dict[str, Any]] = []
+        stored = [_store_lot(session, req, r, n, *c, m, limits, events)
                   for r, n, c, m in zip(lots, numbers, conditions, models, strict=True)]
+        # Last, because the audit log lets one writer in at a time: other inspectors wait only for the commit.
+        for event in events:
+            audit(session, **event)
         session.commit()
+    for x in stored:
+        alerts.lot_screened(x.lot_number, x.lot_id, x.screening["verdicts"])
 
     summary = parsed.summary()
     if len(lots) == 1:
@@ -151,8 +159,8 @@ def _ingest_sync(req: IngestRequest, parsed=None) -> IngestResponse:
 
 def _store_lot(session: Session, req: IngestRequest, parsed: IngestResult, lot_number: str,
                conditions: Dict[str, Any], assumed: List[str], model: ScreeningModel,
-               limits: Dict[str, float]) -> IngestedLot:
-    """Adds one lot with its parts, readings and audit events to the open transaction, and screens it."""
+               limits: Dict[str, float], events: List[Dict[str, Any]]) -> IngestedLot:
+    """Adds one lot with its parts and readings to the open transaction, screens it, and appends its audit events."""
     source_units = {q: sorted(u["detected"]) for q, u in parsed.units.items()}
     lot = Lot(lot_number=lot_number, wafer_id=req.wafer_id, status=LotStatus.INGESTED, source="CSV_INGEST",
               **conditions, conditions_assumed=assumed, supplier=req.supplier or parsed.conditions.get("supplier"),
@@ -184,16 +192,16 @@ def _store_lot(session: Session, req: IngestRequest, parsed: IngestResult, lot_n
     for i in range(0, len(readings), 5000):
         session.execute(insert(BurnInReading), readings[i: i + 5000])
     summary = {**parsed.summary(), "conditions": conditions, "conditions_assumed": assumed}
-    audit(session, "INGEST", req.actor, "Lot ingested",
-          f"{lot_number}: {summary['parts_accepted']} parts accepted, {summary['rows_rejected']} rows rejected, "
-          f"{summary['imputed_cells']} cells imputed, {summary['insufficient_data_parts']} parts with insufficient data",
-          lot_id=lot.id, payload={k: v for k, v in summary.items() if k != "issues"})
+    events.append({"category": "INGEST", "actor": req.actor, "action": "Lot ingested", "details": (
+        f"{lot_number}: {summary['parts_accepted']} parts accepted, {summary['rows_rejected']} rows rejected, "
+        f"{summary['imputed_cells']} cells imputed, {summary['insufficient_data_parts']} parts with insufficient data"),
+        "lot_id": lot.id, "payload": {k: v for k, v in summary.items() if k != "issues"}})
 
     screening = screen_lot(session, lot.id, model)
     lot.status = LotStatus.SCREENED
-    audit(session, "MODEL", "screening-pipeline", "Lot screened",
-          f"{lot_number}: {screening['n_screened']} parts screened with the production model "
-          f"(verdicts {screening['verdicts']})", lot_id=lot.id, payload=screening)
+    events.append({"category": "MODEL", "actor": "screening-pipeline", "action": "Lot screened", "details": (
+        f"{lot_number}: {screening['n_screened']} parts screened with the production model "
+        f"(verdicts {screening['verdicts']})"), "lot_id": lot.id, "payload": screening})
     session.flush()
     return IngestedLot(lot_id=lot.id, lot_number=lot_number, parts_accepted=len(parsed.parts), screening=screening)
 

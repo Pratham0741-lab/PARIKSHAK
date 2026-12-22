@@ -1,5 +1,6 @@
 /** Model report (/metrics/model) and API health. Values are displayed as returned. */
-import { DEFAULT_API_URL } from './api';
+import { apiFetch } from './auth';
+import { DEFAULT_API_URL } from './config';
 
 export interface Detection { n: number; tp: number; fp: number; fn: number; tn: number; recall: number; precision: number; f2: number; weighted_cost: number; false_negative_rate?: number }
 export interface ScoreBlock {
@@ -25,7 +26,7 @@ export const lastModelReport = () => last;
 
 export function getModelReport(): Promise<ModelReport> {
   pending ??= (async () => {
-    const res = await fetch(`${DEFAULT_API_URL}/metrics/model`);
+    const res = await apiFetch('/metrics/model');
     if (!res.ok) throw new Error(`GET /metrics/model failed with HTTP ${res.status}`);
     last = (await res.json()) as ModelReport;
     return last;

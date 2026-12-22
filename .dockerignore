@@ -7,4 +7,5 @@ frontend
 artifacts
 reports/*.csv
 .env
+certs
 .claude

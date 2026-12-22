@@ -95,6 +95,8 @@ export interface Part {
   inspector?: string;
   /** True when the inspector had signed in; false when the ID was only typed. */
   inspectorVerified?: boolean;
+  /** Badge that signed the release of a rejected part first. It counts only once a second inspector signs too. */
+  firstSignature?: string;
   updatedAt?: string;
 }
 
@@ -270,4 +272,45 @@ export interface IngestResult {
   validation: IngestSummary;
   screening: IngestScreening | null; // totals over all stored lots
   lots: { lotId: string; lotNumber: string; screening: IngestScreening }[];
+}
+
+export type LotOutcome = 'ACCEPTED' | 'HELD' | 'REJECTED';
+export interface LotDecision { outcome: LotOutcome; decidedBy: string; verified: boolean; notes: string; decidedAt: string }
+export interface FinalFailure { id: string; partId: string; reason: 'LIMIT' | 'DRIFT' | 'LEVEL'; parameter: Param; clearedBefore: boolean }
+
+/** What still stands between a lot and its acceptance (backend/app/services/lot_review.py). */
+export interface LotState {
+  nParts: number;
+  checked: number; // parts with measured 168 h readings
+  failed: number; // parts that failed the 168 h check
+  failedAfterPass: number; // ... and had passed at 24 h
+  pulledEarly: number; // rejected without a measured 168 h reading
+  rejected: number;
+  rejectedPercent: number;
+  limitPercent: number;
+  blockers: { code: string; count: number; text: string }[];
+  canAccept: boolean;
+  finalFailures: FinalFailure[]; // failed parts nobody decided on since
+  decision: LotDecision | null;
+}
+
+export interface ReadingsAdded { hours: number[]; added: number; unchanged: number; nUnknownParts: number; nIncomplete: number }
+export interface AuditCheck { intact: boolean; events: number; headHash: string | null; firstBrokenSeq: number | null }
+
+export interface Operating {
+  nParts: number;
+  nLots: number;
+  nDefective: number;
+  flaggedPerLot: number;
+  process: { flagged24h: number; caught24h: number; passed24h: number; caught168h: number; falseAlarms168h: number; released: number; releasedDefective: number; recall24h: number; recall168h: number };
+  budget: { k: number; recall: number; precision: number }[];
+  costRange: { ratio: number; recall: number; recall168h: number; flaggedShare: number; saving: number; current: boolean }[];
+  worthUsingUpTo: number | null;
+}
+
+export interface ModelHealth {
+  status: 'OK' | 'CHECK' | 'NO_DATA';
+  uploadedLots: number;
+  ageDays: number | null;
+  signs: { code: 'READINGS' | 'FLAGS' | 'INTERVALS' | 'DECISIONS'; ok: boolean; n: number; count?: number; share?: number; target?: number; expected?: number | number[]; lots?: { lot_number: string }[] }[];
 }

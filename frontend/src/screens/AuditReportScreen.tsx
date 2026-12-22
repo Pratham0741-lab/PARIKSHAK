@@ -1,15 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store/useStore';
-import { PARAM_LABEL, PARAM_UNIT, Param, lotParam } from '../data/types';
+import { AuditCheck, PARAM_LABEL, PARAM_UNIT, Param, lotParam } from '../data/types';
 import { LotConditions } from '../components/common/LotConditions';
 import { Button, EmptyState, Lead, More, StatusPill, fmt, int, plural } from '../components/ui/primitives';
+import { LotDecisionPanel, OUTCOME_WORD, lotHeadline } from '../components/ui/LotDecisionPanel';
 import { shortId } from '../lib/heat';
 import { lotCsv } from '../lib/exportCsv';
 
 export const AuditReportScreen: React.FC = () => {
-  const { parts, predictions, activeLot, auditEvents, inspector, auth, config, api } = useStore();
+  const { parts, predictions, activeLot, auditEvents, inspector, auth, config, api, lotState, loadLotState } = useStore();
   const param = lotParam(activeLot);
   const [docHash, setDocHash] = useState<string>('computing…');
+
+  const [audit, setAudit] = useState<AuditCheck | null>(null);
+  // `parts` is a new list after every decision or upload, so the lot's state is asked for again then.
+  useEffect(() => { loadLotState(); api.verifyAuditLog().then(setAudit).catch(() => setAudit(null)); }, [parts, api, loadLotState]);
 
   const counts = useMemo(() => ({
     accept: parts.filter(p => p.status === 'Accept').length,
@@ -53,10 +58,11 @@ export const AuditReportScreen: React.FC = () => {
   return (
     <div className="wrap pb-14" data-testid="reports">
       <div className="no-print">
-        <Lead title={counts.byInspector === flagged.length && flagged.length > 0 ? 'Ready to sign.' : 'The record for this lot.'}
+        <Lead title={lotHeadline(lotState)}
           action={<><Button onClick={exportCsv}>Export CSV</Button><Button variant="primary" onClick={() => window.print()}>Print</Button></>}>
           {counts.byInspector === 0 ? 'No inspector decision yet, so every verdict below is the model\'s.' : `${int(counts.byInspector)} decided by an inspector. The rest are the model's verdicts.`}
         </Lead>
+        <LotDecisionPanel />
       </div>
       <article className="mx-auto min-h-[1100px] max-w-[860px] border border-line bg-white px-6 py-10 sm:py-12 sm:px-14 print:border-0 print:p-0" aria-label="Report preview">
         <header className="flex flex-wrap items-start justify-between gap-6 border-b-2 border-ink pb-6">
@@ -79,6 +85,17 @@ export const AuditReportScreen: React.FC = () => {
         </table></div>
         {flagged.length > 40 && <p className="mt-3 text-sm text-muted">{flagged.length - 40} more in the CSV.</p>}
 
+        {lotState && <>
+          <h3 className="heading mt-10 border-t border-line pt-6">Lot decision</h3>
+          <div className="mt-3 space-y-1 text-sm">
+            <p className="text-base font-semibold">{lotState.decision ? `The lot is ${OUTCOME_WORD[lotState.decision.outcome]}.` : 'No decision yet.'}</p>
+            {lotState.decision && <p>{lotState.decision.decidedBy}{lotState.decision.verified ? ' (signed in)' : ' (ID not checked)'}, {new Date(lotState.decision.decidedAt).toLocaleString()}: {lotState.decision.notes}</p>}
+            <p>168-hour check: {int(lotState.checked)} of {plural(lotState.nParts, 'part')} measured, {int(lotState.failed)} failed.</p>
+            <p>Rejected: {int(lotState.rejected)} ({lotState.rejectedPercent.toFixed(1)}%). This site accepts a lot with up to {lotState.limitPercent}%.</p>
+            {lotState.blockers.length > 0 && <p>Still open: {lotState.blockers.map(b => b.text).join('; ')}.</p>}
+          </div>
+        </>}
+
         <h3 className="heading mt-10 border-t border-line pt-6">How it was screened</h3>
         <div className="mt-3 space-y-1 text-sm">
           <p><LotConditions lot={activeLot} /></p>
@@ -92,10 +109,13 @@ export const AuditReportScreen: React.FC = () => {
           {[['Inspector ID', auth.inspector?.badge_id ?? (auth.required ? '' : inspector)], ['Signature', ''], ['Date', '']].map(([k, v]) => <div key={k}><div className="h-7 border-b border-ink font-semibold">{v}</div><div className="mt-1 text-muted">{k}</div></div>)}
         </div>
         <p className="mt-10 break-all text-xs text-muted">SHA-256 of the CSV export: {docHash}</p>
+        {audit?.headHash && <p className="mt-1 break-all text-xs text-muted" data-testid="audit-head">Audit log at printing: {plural(audit.events, 'entry', 'entries')}, {audit.intact ? 'chain unbroken' : `chain broken at entry ${audit.firstBrokenSeq}`}, last hash {audit.headHash}</p>}
       </article>
 
       <div className="no-print mt-12">
+        {audit && !audit.intact && <div className="mb-6 rounded-md bg-reject-bg px-4 py-3 text-reject" role="alert">The audit log was changed after it was written: entry {audit.firstBrokenSeq} no longer matches its hash.</div>}
         <More title="Audit log" hint={auditEvents.length ? plural(auditEvents.length, 'entry', 'entries') : 'nothing yet'} testId="audit-log">
+          {audit?.intact && <p className="mb-3 text-muted">Nobody has changed an entry: all {int(audit.events)} match their hash chain. The last hash is printed on the report, so a copy on paper can prove it later.</p>}
           {auditEvents.length === 0 ? <p className="text-muted">Decisions on this lot will be listed here, with who made them and why.</p> : (
             <ul>{auditEvents.map(e => (
               <li key={e.id} className="grid gap-x-8 border-b border-line py-3 md:grid-cols-[220px_1fr]"><span className="text-muted">{new Date(e.timestamp).toLocaleString()}</span><span><strong>{e.action}</strong>, {e.actor}<span className="block text-muted">{e.details}</span></span></li>))}</ul>

@@ -4,6 +4,10 @@ Inspector sign-in: PIN hashing, sessions and the FastAPI dependency that guards 
 While no active inspector account exists, the system is in open mode: the inspector ID on a decision is whatever was
 typed, and it is stored as unverified. As soon as one account exists, decisions, ingest, judge-mode training and
 model import need a signed-in inspector, and the identity comes from the session, never from the request body.
+
+Roles: an inspector uploads lots and decides on parts. A lead can also decide on a whole lot, delete a lot uploaded by
+mistake, and replace the judge-mode model. With ACCESS_MODE=locked, reading needs a session too and open mode does not
+exist: until an administrator creates the first account, nobody gets in.
 """
 
 from __future__ import annotations
@@ -23,6 +27,8 @@ from backend.app.core.database import get_async_db
 from backend.app.models.inspector import InspectorAccount, InspectorSession
 
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 14, 8, 1
+INSPECTOR, LEAD = "inspector", "lead"
+ROLES = (INSPECTOR, LEAD)
 MIN_PIN_LENGTH = 6
 MAX_FAILED_ATTEMPTS = 5
 LOCK_SECONDS = 60
@@ -63,7 +69,9 @@ def new_session(badge_id: str) -> tuple[str, InspectorSession]:
 
 
 async def sign_in_required(db: AsyncSession) -> bool:
-    """True as soon as one active inspector account exists."""
+    """True as soon as one active inspector account exists, and always with ACCESS_MODE=locked."""
+    if settings.ACCESS_MODE == "locked":
+        return True
     n = (await db.execute(select(func.count()).select_from(InspectorAccount).where(InspectorAccount.active))).scalar()
     return bool(n)
 
@@ -96,6 +104,21 @@ async def require_inspector(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="sign in with your badge and PIN to do this",
                             headers={"WWW-Authenticate": "Bearer"})
     return inspector
+
+
+async def require_lead(inspector: Optional[InspectorAccount] = Depends(require_inspector)) -> Optional[InspectorAccount]:
+    """Like require_inspector, and 403 for a signed-in inspector who is not a lead."""
+    if inspector is not None and inspector.role != LEAD:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="only a lead inspector can do this")
+    return inspector
+
+
+async def require_reader(
+    inspector: Optional[InspectorAccount] = Depends(current_inspector), db: AsyncSession = Depends(get_async_db),
+) -> None:
+    """Guard for every read: open by default, a session is needed with ACCESS_MODE=locked."""
+    if settings.ACCESS_MODE == "locked":
+        await require_inspector(inspector, db)
 
 
 async def authenticate(db: AsyncSession, badge: str, pin: str) -> Optional[InspectorAccount]:

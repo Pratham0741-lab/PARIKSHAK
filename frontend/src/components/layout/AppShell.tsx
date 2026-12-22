@@ -120,7 +120,7 @@ const Provenance: React.FC<{ screen: string }> = ({ screen }) => {
 };
 
 export const AppShell: React.FC = () => {
-  const { fetchInitialData, loadMetrics, isLoading, error, lots, mode, setDevModalOpen } = useStore();
+  const { fetchInitialData, loadMetrics, isLoading, error, lots, mode, auth, setDevModalOpen } = useStore();
   const location = useLocation();
   const screen = location.pathname.split('/')[1] ?? '';
   const scroller = useRef<HTMLDivElement>(null);
@@ -135,6 +135,14 @@ export const AppShell: React.FC = () => {
   }, [ready, loadMetrics]);
   useEffect(() => { scroller.current?.scrollTo(0, 0); }, [screen]);
 
+  if (auth.locked && !auth.inspector) return (
+    <main className="mx-auto flex min-h-screen w-full max-w-[430px] flex-col justify-center gap-7 px-6 py-10" data-testid="sign-in-page">
+      <img src="/mark.svg" alt="" width={40} height={40} />
+      <h1 className="headline">Sign in to PARIKSHAK.</h1>
+      <InspectorField />
+      <p className="text-muted">No badge yet? An administrator creates it on the server.</p>
+    </main>
+  );
   return (
     <div ref={scroller} className="scroller flex h-screen flex-col overflow-auto text-base">
       <Header screen={screen} />

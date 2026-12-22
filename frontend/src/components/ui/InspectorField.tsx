@@ -20,7 +20,7 @@ export const InspectorField: React.FC = () => {
   if (auth.inspector) {
     return (
       <div className="flex items-baseline justify-between gap-4" data-testid="signed-in">
-        <span><strong>{auth.inspector.name}</strong> <span className="text-muted">{auth.inspector.badge_id}</span></span>
+        <span><strong>{auth.inspector.name}</strong> <span className="text-muted">{auth.inspector.badge_id}{auth.inspector.role === 'lead' ? ', lead' : ''}</span></span>
         <button type="button" className="link shrink-0 font-semibold" onClick={() => signOut()}>Sign out</button>
       </div>
     );

@@ -8,7 +8,7 @@ from __future__ import annotations
 import enum
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import (
     Boolean,
@@ -94,6 +94,20 @@ class InspectorReview(Base):
         default=False,
         server_default="false",
         doc="True if the inspector was signed in; False if the ID was only typed",
+    )
+
+    state: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="FINAL",
+        server_default="FINAL",
+        doc="FINAL, or PENDING while the release of a rejected part waits for a second signature",
+    )
+    countersigns: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("inspector_reviews.id", ondelete="CASCADE"),
+        nullable=True,
+        doc="The PENDING review this one signs as the second inspector",
     )
 
     # Relationship

@@ -12,7 +12,7 @@ from sqlalchemy import delete, select
 
 from backend.app.core.database import SessionLocal
 from backend.app.main import app
-from backend.app.models import AuditEvent, Lot
+from backend.app.models import Lot
 from backend.app.services.ingest import PARAMETERS, REQUIRED_COLUMNS, parse_csv
 from data_engine.generator import BurnInSyntheticGenerator
 
@@ -142,7 +142,6 @@ async def test_ingest_to_prediction_flow(client):
         assert {"Lot ingested", "Lot screened"} <= {e["action"] for e in audit if e["lot_id"] == lot_id}
     finally:
         with SessionLocal() as s:
-            s.execute(delete(AuditEvent).where(AuditEvent.lot_id == uuid.UUID(lot_id)))
             s.execute(delete(Lot).where(Lot.id == uuid.UUID(lot_id)))
             s.commit()
 

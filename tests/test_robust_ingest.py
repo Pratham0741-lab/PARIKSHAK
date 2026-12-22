@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, select
 
 from backend.app.core.database import SessionLocal
 from backend.app.main import app
-from backend.app.models import AuditEvent, BurnInReading, Component, Lot
+from backend.app.models import BurnInReading, Component, Lot
 from backend.app.services.ingest import parse_csv
 from data_engine.tabular import interpret_header, read_table
 
@@ -170,7 +170,6 @@ async def test_stream_endpoint_ingests_10k_parts_and_requires_unit_confirmation(
             assert lot.unit == "uA" and lot.source_detail["units_in_file"]["leakage_current_ua"] == ["na"]
     finally:
         with SessionLocal() as s:
-            s.execute(delete(AuditEvent).where(AuditEvent.lot_id == lot_id))
             s.execute(delete(Lot).where(Lot.id == lot_id))
             s.commit()
 
@@ -221,6 +220,5 @@ async def test_single_parameter_ingest_screens_with_absent_parameters_dropped(cl
         assert ex.status_code == 200
     finally:
         with SessionLocal() as s:
-            s.execute(delete(AuditEvent).where(AuditEvent.lot_id == uuid.UUID(lot_id)))
             s.execute(delete(Lot).where(Lot.id == uuid.UUID(lot_id)))
             s.commit()

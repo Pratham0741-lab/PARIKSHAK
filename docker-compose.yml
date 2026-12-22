@@ -10,6 +10,9 @@ x-backend-env: &backend-env
   APP_ENV: production
   DEBUG: "false"
   SESSION_HOURS: ${SESSION_HOURS:-12}
+  ACCESS_MODE: ${ACCESS_MODE:-open}
+  LOT_PDA_PERCENT: ${LOT_PDA_PERCENT:-5}
+  ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
 
 services:
   burnin_postgres:

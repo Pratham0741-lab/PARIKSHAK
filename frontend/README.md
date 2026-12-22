@@ -71,7 +71,8 @@ Screens read everything through the `ParikshakApi` interface in `src/data/api.ts
 in one Zustand store, `src/store/useStore.ts`.
 
 `src/data/auth.ts` handles inspector sign-in. `InspectorField` shows a typed ID while the server has no inspector
-accounts, and a badge and PIN form once it has. The session token lives in the browser tab and ends with it.
+accounts, and a badge and PIN form once it has. When the server is locked (`ACCESS_MODE=locked`), the sign-in form replaces
+every screen, and it returns when a session ends. The session token lives in the browser tab and ends with it.
 
 ---
 
@@ -82,12 +83,12 @@ accounts, and a badge and PIN form once it has. The session token lives in the b
 | `/` | Lot | How many parts look wrong for the lot, every part as a dot on the heat scale, "Run burn-in" from 0 to 168 h |
 | `/lot` | Lot | The lot in numbers: median and MAD per interval, outlier threshold what-if |
 | `/part`, `/part/:id` | Lot | One part: readings, forecast and range, three checks, the maths behind them, the decision |
-| `/review` | Review | Flagged parts, worst first, with bulk decisions |
+| `/review` | Review | The ten worst flagged parts first, the rest one click away, with bulk decisions and second signatures |
 | `/trends` | All lots | Every lot side by side, which ones are out of line, table of lots |
-| `/model` | Proof | Results on unseen lots: caught, missed and wrongly flagged parts, forecast error, cost, recompute check |
+| `/model` | Proof | Results on unseen lots: caught, missed and wrongly flagged parts; what happens from 24 h to release, how much review effort finds what, for which costs it pays off, whether the model still fits new lots |
 | `/judge` | Proof | Judge mode: train on a file, predict another, score against the truth |
 | `/ingest` | Add lot | CSV check, unit confirmation, storing and screening one or more lots |
-| `/reports` | Report | Printable report with the SHA-256 of its CSV export, audit log |
+| `/reports` | Report | What still blocks the lot, later readings, accept / hold / reject; printable report with the SHA-256 of its CSV export, audit log and its chain check |
 
 The line at the bottom of every screen says where its data comes from and under which test conditions it was measured.
 Older paths (`/lots`, `/outliers`, `/drift`, `/components`, `/decisions`) redirect to the matching screen.

@@ -46,6 +46,7 @@ from backend.app.services.screening_service import (  # noqa: E402
 from evaluation.cost import CostConfig  # noqa: E402
 from evaluation.crossfit import cross_fit_predict, extract_truth  # noqa: E402
 from evaluation.score import score  # noqa: E402
+from ml_engine.decided_lots import fetch_decided_lots  # noqa: E402
 from ml_engine.screening import ScreeningModel, early_readings_only  # noqa: E402
 
 console = Console(highlight=False)
@@ -136,7 +137,8 @@ def print_metrics(title: str, res: Dict[str, Any]) -> None:
 
 
 def run_pipeline(
-    n_splits: int = 5, persist: bool = True, report_train: bool = False, cost: CostConfig | None = None
+    n_splits: int = 5, persist: bool = True, report_train: bool = False, cost: CostConfig | None = None,
+    learn_from_decisions: bool = False,
 ) -> Dict[str, Any]:
     start = time.perf_counter()
     seed = settings.SYNTHETIC_RANDOM_SEED
@@ -157,7 +159,20 @@ def run_pipeline(
 
         # Final model on every labelled lot: its thresholds (chosen on inner OOF) are persisted
         # with the artifact and used for lots screened later (e.g. CSV ingest).
-        final = factory().fit(df)
+        # Decided real lots, if asked for, join only here: the held-out metrics above stay comparable between runs.
+        train, learned = df, []
+        if learn_from_decisions:
+            decided, learned, skipped = fetch_decided_lots(session)
+            for reason in skipped:
+                console.print(f"Not learned from {reason}")
+            if learned:
+                train = pd.concat([df, decided], ignore_index=True)
+                console.print(f"Learning from {decided['component_id'].nunique():,} parts of {len(learned)} decided "
+                              f"lot(s): {', '.join(learned)}")
+            else:
+                console.print("No decided lot can be learned from; the final model uses the labelled lots only.")
+        final = factory().fit(train)
+        final.thresholds_["learned_from_lots"] = learned
         artifact = artifact_path()
         final.save(artifact)
         for stale in artifact.parent.glob(f"{artifact.stem}__*"):  # parameter-subset models
@@ -197,7 +212,7 @@ def run_pipeline(
             audit(session, "MODEL", "screening-pipeline", "Screening run",
                   f"{n} out-of-fold predictions over {df['lot_id'].nunique()} labelled lots; held-out recall "
                   f"{d['recall']:.3f}, precision {d['precision']:.3f}, weighted cost {d['weighted_cost']:g}",
-                  payload={"run_id": str(run.id), "thresholds": _jsonable(final.thresholds_)})
+                  payload={"run_id": str(run.id), "learned_from_lots": learned, "thresholds": _jsonable(final.thresholds_)})
             session.commit()
             console.print(f"Persisted {n:,} out-of-fold predictions (run {run.id}).")
 
@@ -213,10 +228,13 @@ def main() -> None:
     ap.add_argument("--fn-cost", type=float, default=None, help="cost of a missed defect (default: settings.FN_COST=20)")
     ap.add_argument("--fp-cost", type=float, default=None, help="cost of a false alarm (default: settings.FP_COST=1)")
     ap.add_argument("--recall-target", type=float, default=None, help="optional recall constraint for threshold choice")
+    ap.add_argument("--learn-from-decisions", action="store_true",
+                    help="also train the final model on uploaded lots that were accepted or rejected (ml_engine/decided_lots.py)")
     args = ap.parse_args()
     cost = CostConfig.from_settings(fn_cost=args.fn_cost, fp_cost=args.fp_cost, recall_target=args.recall_target)
     try:
-        run_pipeline(n_splits=args.folds, persist=not args.no_persist, report_train=args.report_train, cost=cost)
+        run_pipeline(n_splits=args.folds, persist=not args.no_persist, report_train=args.report_train, cost=cost,
+                     learn_from_decisions=args.learn_from_decisions)
     except Exception as exc:
         console.print(f"[bold red]Pipeline error: {exc}[/bold red]")
         sys.exit(1)

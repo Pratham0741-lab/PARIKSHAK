@@ -129,7 +129,6 @@ def tag():
     yield t
     with SessionLocal() as s:
         ids = s.scalars(select(Lot.id).where(Lot.lot_number.like(f"%{t}%"))).all()
-        s.execute(delete(AuditEvent).where(AuditEvent.lot_id.in_(ids)))
         s.execute(delete(Lot).where(Lot.id.in_(ids)))
         s.commit()
 

@@ -29,6 +29,7 @@ class ReviewItem(BaseModel):
     component_id: uuid.UUID
     inspector_id: str
     verified: bool
+    state: str = "FINAL"
     original_verdict: str
     disposition: str
     inspector_notes: str
@@ -41,6 +42,7 @@ class ReviewActionResponse(BaseModel):
     component_id: uuid.UUID = Field(..., description="Component UUID")
     inspector_id: str = Field(..., description="Reviewing inspector ID")
     verified: bool = Field(..., description="True if the inspector was signed in; False if the ID was only typed")
+    state: str = Field("FINAL", description="PENDING while the release of a rejected part waits for a second signature")
     original_verdict: str = Field(..., description="Verdict prior to review")
     disposition: str = Field(..., description="Inspector disposition recorded")
     inspector_notes: str = Field(..., description="Inspector justification")

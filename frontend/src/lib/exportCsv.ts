@@ -10,6 +10,12 @@ export function anomalyScore(pr: Prediction | null | undefined): number | null {
   return xs.length ? Math.max(...xs) : null;
 }
 
+/** Order of the review queue: a breach of the datasheet limit (now or forecast) first, then by anomaly score. */
+export function severity(pr: Prediction | null | undefined): number | null {
+  const s = anomalyScore(pr);
+  return /^RULE_(STATIC|PRED)/.test(pr?.verdictReason ?? '') ? 1000 + (s ?? 0) : s;
+}
+
 export function lotCsv(lot: Lot | null, parts: Part[], predictions: Record<string, Prediction>): string {
   const param = lotParam(lot);
   const header = ['part_id', 'lot', ...[0, 24, 96, 168].map(h => `${param}_${h}h`), `forecast_${param}_168h`, 'interval_lower', 'interval_upper',

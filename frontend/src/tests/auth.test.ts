@@ -8,8 +8,8 @@ describe('inspector sign-in', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('sends the session with every write after sign-in, and not after sign-out', async () => {
-    vi.stubGlobal('fetch', async () => reply(200, { token: 't0k', inspector: { badge_id: 'QA-7', name: 'Q. Seven' } }));
-    expect(await signIn(' QA-7 ', 'secret-pin')).toEqual({ required: true, inspector: { badge_id: 'QA-7', name: 'Q. Seven' } });
+    vi.stubGlobal('fetch', async () => reply(200, { token: 't0k', inspector: { badge_id: 'QA-7', name: 'Q. Seven', role: 'lead' } }));
+    expect(await signIn(' QA-7 ', 'secret-pin')).toEqual({ badge_id: 'QA-7', name: 'Q. Seven', role: 'lead' });
 
     const seen: RequestInit[] = [];
     const api = new HttpApi('http://backend/api/v1', (async (_: string, init: RequestInit) => { seen.push(init); return reply(201, {}); }) as unknown as typeof fetch);
@@ -27,7 +27,7 @@ describe('inspector sign-in', () => {
     vi.stubGlobal('fetch', async () => reply(200, { token: 'old', inspector: { badge_id: 'QA-7', name: 'Q' } }));
     await signIn('QA-7', 'secret-pin');
     vi.stubGlobal('fetch', async () => reply(200, { sign_in_required: true, inspector: null }));
-    expect(await getAuthState()).toEqual({ required: true, inspector: null });
+    expect(await getAuthState()).toEqual({ required: true, locked: false, inspector: null });
     expect(authHeader()).toEqual({});
   });
 });

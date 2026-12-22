@@ -193,4 +193,11 @@ export class OfflineDemoApi {
   async getCostCurve(_m: 'A' | 'B'): Promise<CostCurve | null> { return null; }
   async validateCsv(_csv: string): Promise<IngestSummary> { throw new Error(NEEDS_BACKEND); }
   async ingestCsv(_csv: string): Promise<IngestResult> { throw new Error(NEEDS_BACKEND); }
+  async getLotState(): Promise<null> { return null; }
+  async decideLot(): Promise<never> { throw new Error(NEEDS_BACKEND); }
+  async addReadings(): Promise<never> { throw new Error(NEEDS_BACKEND); }
+  async deleteLot(): Promise<never> { throw new Error(NEEDS_BACKEND); }
+  async verifyAuditLog(): Promise<null> { return null; }
+  async getOperating(): Promise<null> { return null; }
+  async getModelHealth(): Promise<null> { return null; }
 }

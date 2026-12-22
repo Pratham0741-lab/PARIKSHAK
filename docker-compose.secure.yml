@@ -1,0 +1,60 @@
+# Locked-down stack: HTTPS only, every page needs a sign-in, database and API not reachable from outside.
+#
+#   sh scripts/make_dev_cert.sh                      # a self-signed certificate for a trial; use your own for real work
+#   set SECURE_POSTGRES_PASSWORD in .env             # a new one, not the default of docker-compose.yml
+#   docker compose -f docker-compose.yml -f docker-compose.secure.yml up --build -d
+#   docker exec -it burnin_secure_backend python scripts/inspectors.py add ISRO-412 --name "A. Rao"
+#   open https://localhost:8443
+#
+# It has its own project, containers, volumes and network, so it can run next to the open stack and shares no data
+# with it. Encryption at rest is the host's job (an encrypted disk). Needs Docker Compose 2.24 or newer (!override).
+name: burnin-secure
+
+x-secure-env: &secure-env
+  POSTGRES_PASSWORD: ${SECURE_POSTGRES_PASSWORD:?set SECURE_POSTGRES_PASSWORD in .env to a new password}
+  ACCESS_MODE: locked
+  CORS_ORIGINS: ""            # the browser only talks to this server's own address
+  MODELS_DIR: artifacts/models  # not the ./models folder of the open stack
+
+services:
+  burnin_postgres:
+    container_name: burnin_secure_postgres
+    environment:
+      POSTGRES_PASSWORD: ${SECURE_POSTGRES_PASSWORD:?set SECURE_POSTGRES_PASSWORD in .env to a new password}
+    ports: !override []
+
+  burnin_init:
+    container_name: burnin_secure_init
+    environment: *secure-env
+    volumes: !override
+      - model_artifacts:/app/artifacts
+
+  burnin_backend:
+    container_name: burnin_secure_backend
+    environment: *secure-env
+    ports: !override []
+    volumes: !override
+      - model_artifacts:/app/artifacts
+
+  burnin_frontend:
+    container_name: burnin_secure_frontend
+    build:
+      args:
+        VITE_API_URL: /api/v1
+    ports: !override
+      - "${SECURE_PORT:-8443}:443"
+    volumes:
+      - ./frontend/nginx.secure.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider --no-check-certificate https://127.0.0.1/ || exit 1"]
+
+volumes:
+  postgres_data:
+    name: burnin_secure_postgres_data
+  model_artifacts:
+    name: burnin_secure_model_artifacts
+
+networks:
+  burnin-network:
+    name: burnin_secure_network

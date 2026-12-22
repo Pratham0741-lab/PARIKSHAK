@@ -3,30 +3,9 @@ import { useStore } from '../store/useStore';
 import { reasonFromVerdict } from '../data/api';
 import { judgeApi, JudgeMetrics, JudgeModelInfo, JudgePrediction, JudgeRow } from '../data/judgeApi';
 import { Button, EmptyState, ErrorState, Lead, More, fmt, int, pct, plural } from '../components/ui/primitives';
+import { download as saveText } from '../lib/exportCsv';
+import { FilePick } from '../components/ui/FilePick';
 import { ProofTabs } from '../components/ui/ProofTabs';
-
-/**
- * Judge mode: train on a file with 168 h readings (labels optional), predict from 0/24 h files, download the
- * predictions and score them against the truth. Every number comes from the backend; `python -m evaluation.score`
- * reproduces the score exactly (the command is shown).
- */
-const FilePick: React.FC<{ id: string; label: string; primary?: boolean; disabled?: boolean; onFile: (text: string, name: string) => void }> = ({ id, label, primary, disabled, onFile }) => {
-  const ref = useRef<HTMLInputElement>(null);
-  return (
-    <>
-      <input ref={ref} type="file" accept=".csv,text/csv" className="hidden" data-testid={`file-${id}`} aria-label={label}
-        onChange={e => {
-          const f = e.target.files?.[0];
-          if (!f) return;
-          const r = new FileReader();
-          r.onload = ev => onFile(String(ev.target?.result ?? ''), f.name);
-          r.readAsText(f);
-          e.target.value = '';
-        }} />
-      <Button variant={primary ? 'primary' : 'secondary'} disabled={disabled} onClick={() => ref.current?.click()}>{label}</Button>
-    </>
-  );
-};
 
 /** "REVIEW: RULE_MODULE_A: long text" -> the short reason used everywhere else; the full text is in the row's details. */
 const plainReason = (r: string) => reasonFromVerdict(r.replace(/^(PASS|REVIEW|REJECT):\s*/, ''));
@@ -69,6 +48,11 @@ const Score: React.FC<{ m: JudgeMetrics }> = ({ m }) => {
   );
 };
 
+/**
+ * Judge mode: train on a file with 168 h readings (labels optional), predict from 0/24 h files, download the
+ * predictions and score them against the truth. Every number comes from the backend; `python -m evaluation.score`
+ * reproduces the score exactly (the command is shown).
+ */
 export const JudgeScreen: React.FC = () => {
   const { mode, setJudgeSource } = useStore();
   const [model, setModel] = useState<JudgeModelInfo | null>(null);
@@ -161,7 +145,7 @@ export const JudgeScreen: React.FC = () => {
 
       <Step n={2} title="Predict" ready={!!model} what="A new CSV with 0 h and 24 h readings. Later readings are ignored if they are there."
         actions={<>
-          {pred && <a href={judgeApi.exportUrl} className="link self-center font-semibold">Download preds.csv</a>}
+          {pred && <button type="button" className="link self-center font-semibold" onClick={() => judgeApi.exportCsv().then(t => saveText('preds.csv', t)).catch(e => setError(String(e)))}>Download preds.csv</button>}
           <FilePick id="Predict from CSV" label="Predict a CSV" primary={!!model && !pred} disabled={!model || busy} onFile={predict} />
         </>}>
         {pred && (

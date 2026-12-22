@@ -2,8 +2,7 @@
  * Judge mode client (backend only: training, prediction and scoring all run server-side in
  * ml_engine/judge.py and evaluation/score.py). Values are displayed as returned; nothing is computed here.
  */
-import { authHeader } from './auth';
-import { DEFAULT_API_URL } from './config';
+import { apiFetch } from './auth';
 
 export interface Detection {
   n: number; tp: number; fp: number; fn: number; tn: number;
@@ -50,8 +49,9 @@ export interface JudgePrediction {
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${DEFAULT_API_URL}/judge${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...authHeader() } });
+  const res = await apiFetch(`/judge${path}`, { ...init, headers: { 'Content-Type': 'application/json' } });
   if (res.status === 401) throw new Error('Sign in with your badge and PIN first (top right).');
+  if (res.status === 403) throw new Error('Only a lead inspector can do this.');
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try { detail = JSON.stringify((await res.json()).detail); } catch { /* no body */ }
@@ -67,22 +67,27 @@ export const judgeApi = {
   predict: (csv: string, filename: string) => call<JudgePrediction>('/predict', { method: 'POST', body: JSON.stringify({ csv, filename }) }),
   score: (truth_csv: string, truth_filename: string) =>
     call<JudgeMetrics>('/score', { method: 'POST', body: JSON.stringify({ truth_csv, truth_filename }) }),
-  exportUrl: `${DEFAULT_API_URL}/judge/predictions.csv`,
+  /** The last prediction as CSV. Fetched, not linked: a link cannot carry the session. */
+  exportCsv: async (): Promise<string> => {
+    const res = await apiFetch('/judge/predictions.csv');
+    if (!res.ok) throw new Error(`GET /judge/predictions.csv: HTTP ${res.status}`);
+    return res.text();
+  },
   /** Portable model bundle (.pkl): export the active model, import one (verified server-side), list bundles. */
   exportBundle: async (): Promise<{ blob: Blob; name: string }> => {
-    const res = await fetch(`${DEFAULT_API_URL}/model/export`, { method: 'POST' });
+    const res = await apiFetch('/model/export', { method: 'POST' });
     if (!res.ok) throw new Error(`POST /model/export: HTTP ${res.status}`);
     const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'parikshak_model.pkl';
     return { blob: await res.blob(), name };
   },
   importBundle: async (file: File): Promise<BundleInfo> => {
-    const res = await fetch(`${DEFAULT_API_URL}/model/import`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream', ...authHeader() } });
+    const res = await apiFetch('/model/import', { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } });
     const body = await res.json();
     if (!res.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `HTTP ${res.status}`);
     return body as BundleInfo;
   },
   listBundles: async (): Promise<BundleInfo[]> => {
-    const res = await fetch(`${DEFAULT_API_URL}/model/artifacts`);
+    const res = await apiFetch('/model/artifacts');
     if (!res.ok) throw new Error(`GET /model/artifacts: HTTP ${res.status}`);
     return res.json();
   },

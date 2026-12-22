@@ -303,13 +303,15 @@ class LotRows:
     error: Optional[TableError] = None
 
 
-def read_lots(source, default_parameter: Optional[str] = None, unit_overrides: Optional[Dict[str, str]] = None
-              ) -> Tuple[List[LotRows], List[Tuple[int, str]], str]:
+def read_lots(source, default_parameter: Optional[str] = None, unit_overrides: Optional[Dict[str, str]] = None,
+              required_hours: Tuple[int, ...] = (0, 24)) -> Tuple[List[LotRows], List[Tuple[int, str]], str]:
     """Parse a file lot by lot: (lots in file order, rows without a lot as (line, part ID), sha256).
 
     In a file that names lots, a row with an empty lot cell joins the lot its part ID is listed under if that is
     exactly one lot (long/tidy files often fill the lot once per part); otherwise it is returned as unassigned,
-    because guessing a lot would distort that lot's statistics. Raises TableError if no lot is usable."""
+    because guessing a lot would distort that lot's statistics. Raises TableError if no lot is usable.
+    `required_hours`: a parameter without readings at all of these hours is not used; () accepts any hours, for a
+    file that only adds later readings to a stored lot."""
     header, rows, stream = _open_csv(source)
     roles = [interpret_header(h, "leakage_current_ua").role for h in header]
     lot_i = roles.index("lot") if "lot" in roles else None
@@ -341,7 +343,7 @@ def read_lots(source, default_parameter: Optional[str] = None, unit_overrides: O
         rs.sort(key=lambda x: x[0])
         entry = LotRows(lot, rs[0][0] if rs else 1, len(rs))
         try:
-            entry.table = _parse_rows(header, rs, default_parameter, unit_overrides)
+            entry.table = _parse_rows(header, rs, default_parameter, unit_overrides, required_hours)
         except TableError as exc:
             entry.error = exc
         out.append(entry)
@@ -354,7 +356,7 @@ def read_lots(source, default_parameter: Optional[str] = None, unit_overrides: O
 
 
 def _parse_rows(header: List[str], rows: Iterable[Tuple[int, List[str]]], default_parameter: Optional[str],
-                unit_overrides: Optional[Dict[str, str]]) -> Table:
+                unit_overrides: Optional[Dict[str, str]], required_hours: Tuple[int, ...] = (0, 24)) -> Table:
     from ml_engine.conditions import normalise_parameter
 
     issues: List[Dict[str, Any]] = []
@@ -564,15 +566,14 @@ def _parse_rows(header: List[str], rows: Iterable[Tuple[int, List[str]]], defaul
     wide = long.groupby(["component_id", "interval_hours", "param"], sort=False)["value"].first().unstack("param")
     wide = wide.reset_index()
     wide.columns.name = None
-    params = [p for p in PARAMETERS if p in wide.columns
-              and wide.loc[wide["interval_hours"] == 0, p].notna().any()
-              and wide.loc[wide["interval_hours"] == 24, p].notna().any()]
+    params = [p for p in PARAMETERS if p in wide.columns and wide[p].notna().any()
+              and all(wide.loc[wide["interval_hours"] == h, p].notna().any() for h in required_hours)]
     dropped = [p for p in params_present if p not in params]
     for p in dropped:
         issue(1, f"{p} has no 0h or no 24h readings; not used", "warning", column=p)
         wide = wide.drop(columns=[p])
     if not params:
-        raise TableError("no parameter has both 0h and 24h readings", [c.as_dict() for c in cols])
+        raise TableError("no parameter has both 0h and 24h readings" if required_hours else "the file has no readings", [c.as_dict() for c in cols])
     # a part may be listed with one lot on some rows and another on others: keep the first lot
     first_lot = long.drop_duplicates("component_id").set_index("component_id")["lot_id"]
     wide["lot_id"] = wide["component_id"].map(first_lot)
@@ -600,8 +601,9 @@ def _parse_rows(header: List[str], rows: Iterable[Tuple[int, List[str]]], defaul
     wide["insufficient_data"] = ~wide["component_id"].isin(ok_ids)
     first_row = long.groupby("component_id")["row"].min()
     for cid in sorted(set(wide["component_id"]) - ok_ids, key=lambda c: first_row.get(c, 0)):
-        issue(int(first_row.get(cid, 0)), "missing a 0h/24h value; the part cannot be scored (REVIEW)",
-              "warning", part_id=cid)
+        if required_hours:
+            issue(int(first_row.get(cid, 0)), "missing a 0h/24h value; the part cannot be scored (REVIEW)",
+                  "warning", part_id=cid)
     wide = wide.sort_values(["component_id", "interval_hours"]).reset_index(drop=True)
 
     column_map = [c.as_dict() for c in cols]

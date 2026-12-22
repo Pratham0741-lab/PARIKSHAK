@@ -10,11 +10,11 @@
  * (persisted in localStorage).
  */
 
-import { authHeader } from './auth';
+import { authHeader, sessionEnded } from './auth';
 import { DEFAULT_API_URL } from './config';
 import {
-  ApiMode, AuditEvent, BenchmarkMetrics, CostCurve, Decision, Explanation, IngestOptions, IngestResult, IngestScreening, IngestSummary, Lot,
-  PARAMS, Param, Part, PartStatus, Prediction, Reading, SystemConfig, Verdict,
+  ApiMode, AuditCheck, AuditEvent, BenchmarkMetrics, CostCurve, Decision, Explanation, IngestOptions, IngestResult, IngestScreening, IngestSummary, Lot,
+  LotOutcome, LotState, ModelHealth, Operating, PARAMS, Param, Part, PartStatus, Prediction, Reading, ReadingsAdded, SystemConfig, Verdict,
 } from './types';
 import { OfflineDemoApi } from './offlineDemo';
 
@@ -31,6 +31,14 @@ export interface ParikshakApi {
   getCostCurve(module: 'A' | 'B', costs?: Costs): Promise<CostCurve | null>;
   validateCsv(csv: string): Promise<IngestSummary>;
   ingestCsv(csv: string, lotNumber?: string, actor?: string, opts?: IngestOptions): Promise<IngestResult>;
+  getLotState(lotId: string): Promise<LotState | null>;
+  decideLot(lotId: string, outcome: LotOutcome, notes: string, inspector: string): Promise<LotState>;
+  /** Adds measured 96 h / 168 h readings to a stored lot. */
+  addReadings(lotId: string, csv: string, filename: string, actor: string): Promise<ReadingsAdded>;
+  deleteLot(lotId: string, lotNumber: string, reason: string, inspector: string): Promise<void>;
+  verifyAuditLog(): Promise<AuditCheck | null>;
+  getOperating(): Promise<Operating | null>;
+  getModelHealth(): Promise<ModelHealth | null>;
 }
 
 const STREAM_THRESHOLD = 2_000_000; // characters; above this the CSV is sent to /ingest/stream
@@ -104,7 +112,9 @@ export function mapPart(dto: Json, param: Param = 'leakage_current_ua'): { part:
   let inspector: string | undefined;
   let inspectorVerified: boolean | undefined;
   let updatedAt: string | undefined;
-  if (d) {
+  // One signature on a release changes nothing yet: the part keeps its verdict until a second inspector signs.
+  const pending = d?.state === 'PENDING';
+  if (d && !pending) {
     status = DISPOSITION_TO_STATUS[d.disposition] ?? 'Review';
     statusSource = 'inspector';
     reason = `Inspector: ${d.inspector_notes}`;
@@ -113,7 +123,7 @@ export function mapPart(dto: Json, param: Param = 'leakage_current_ua'): { part:
     updatedAt = d.reviewed_at;
   } else if (p) {
     status = VERDICT_TO_STATUS[p.verdict as Verdict] ?? 'Review';
-    reason = reasonFromVerdict(p.verdict_reason);
+    reason = pending ? `${d?.inspector_id} signed the release: ${d?.inspector_notes}` : reasonFromVerdict(p.verdict_reason);
     updatedAt = p.created_at;
   }
 
@@ -130,6 +140,7 @@ export function mapPart(dto: Json, param: Param = 'leakage_current_ua'): { part:
     isFlagged: status !== 'Accept',
     inspector,
     inspectorVerified,
+    firstSignature: pending ? d?.inspector_id : undefined,
     updatedAt,
   };
   return { part, prediction: p ? mapPrediction(dto.serial_number, p) : null };
@@ -263,6 +274,18 @@ export function mapIngestResult(r: Json): IngestResult {
   };
 }
 
+export function mapLotState(r: Json): LotState {
+  const s = r.state as Json, d = r.decision as Json | null;
+  return {
+    nParts: s.n_parts, checked: s.checked, failed: s.failed, failedAfterPass: s.failed_after_pass, rejected: s.rejected, pulledEarly: s.pulled_early ?? 0,
+    rejectedPercent: s.rejected_percent, limitPercent: s.limit_percent, blockers: s.blockers, canAccept: s.can_accept,
+    finalFailures: (s.final_failures as Json[]).map(f => ({
+      id: f.component_id, partId: f.serial_number, reason: f.reason, parameter: f.parameter, clearedBefore: f.cleared_before,
+    })),
+    decision: d ? { outcome: d.outcome, decidedBy: d.decided_by, verified: d.verified, notes: d.notes, decidedAt: d.decided_at } : null,
+  };
+}
+
 // ------------------------------------------------------------------ HTTP implementation
 export class ApiError extends Error {
   constructor(public status: number, message: string, public detail?: unknown) {
@@ -283,6 +306,7 @@ export class HttpApi implements ParikshakApi {
       ...init,
       headers: { 'Content-Type': 'application/json', ...authHeader(), ...(init?.headers ?? {}) },
     });
+    if (res.status === 401) sessionEnded();
     if (!res.ok) {
       let detail: unknown = undefined;
       try {
@@ -294,7 +318,7 @@ export class HttpApi implements ParikshakApi {
       const words = typeof detail === 'string' ? detail : (detail as { message?: string } | undefined)?.message;
       throw new ApiError(res.status, words ? `${words[0].toUpperCase()}${words.slice(1)}.` : `${init?.method ?? 'GET'} ${path} failed with HTTP ${res.status}`, detail);
     }
-    return (await res.json()) as T;
+    return (res.status === 204 ? undefined : await res.json()) as T;
   }
 
   async getConfig(): Promise<SystemConfig> {
@@ -410,6 +434,53 @@ export class HttpApi implements ParikshakApi {
       }
       throw e;
     }
+  }
+
+  async getLotState(lotId: string): Promise<LotState | null> {
+    return mapLotState(await this.req<Json>(`/lots/${lotId}/decision`));
+  }
+
+  async decideLot(lotId: string, outcome: LotOutcome, notes: string, inspector: string): Promise<LotState> {
+    return mapLotState(await this.req<Json>(`/lots/${lotId}/decision`, {
+      method: 'POST', body: JSON.stringify({ outcome, notes, inspector_id: inspector || undefined }),
+    }));
+  }
+
+  async addReadings(lotId: string, csv: string, filename: string, actor: string): Promise<ReadingsAdded> {
+    const r = (await this.req<Json>(`/lots/${lotId}/readings`, { method: 'POST', body: JSON.stringify({ csv, filename, actor }) })).readings;
+    return { hours: r.hours, added: r.added, unchanged: r.unchanged, nUnknownParts: r.n_unknown_parts, nIncomplete: r.n_incomplete };
+  }
+
+  async deleteLot(lotId: string, lotNumber: string, reason: string, inspector: string): Promise<void> {
+    await this.req(`/lots/${lotId}`, {
+      method: 'DELETE', body: JSON.stringify({ reason, confirm_lot_number: lotNumber, inspector_id: inspector || undefined }),
+    });
+  }
+
+  async verifyAuditLog(): Promise<AuditCheck | null> {
+    const r = await this.req<Json>('/audit/verify');
+    return { intact: r.intact, events: r.events, headHash: r.head_hash, firstBrokenSeq: r.first_broken_seq };
+  }
+
+  async getOperating(): Promise<Operating | null> {
+    const r = await this.req<Json>('/metrics/operating');
+    if (!r.available) return null;
+    const p = r.process as Json;
+    return {
+      nParts: r.n_parts, nLots: r.n_lots, nDefective: r.n_defective, flaggedPerLot: r.flagged_per_lot, budget: r.budget, worthUsingUpTo: r.worth_using_up_to,
+      process: {
+        flagged24h: p.flagged_24h, caught24h: p.caught_24h, passed24h: p.passed_24h, caught168h: p.caught_168h, falseAlarms168h: p.false_alarms_168h,
+        released: p.released, releasedDefective: p.released_defective, recall24h: p.recall_24h, recall168h: p.recall_168h,
+      },
+      costRange: (r.cost_range as Json[]).map(c => ({
+        ratio: c.ratio, recall: c.recall, recall168h: c.recall_168h, flaggedShare: c.flagged_share, saving: c.saving, current: c.current,
+      })),
+    };
+  }
+
+  async getModelHealth(): Promise<ModelHealth | null> {
+    const r = await this.req<Json>('/metrics/health');
+    return { status: r.status, uploadedLots: r.n_uploaded_lots, ageDays: num(r.age_days), signs: r.signs };
   }
 }
 

@@ -29,6 +29,7 @@ After updating an existing install to a new model version, re-screen the stored 
 `docker compose exec burnin_backend python ml_engine/run_screening.py` (about 3 minutes).
 
 **Showing it to someone?** [docs/DEMO.md](docs/DEMO.md) is a five-minute script with the questions people ask.
+**Trying it on real parts?** [docs/PILOT.md](docs/PILOT.md) says what data is needed and what would count as success.
 
 Checks against the running stack:
 
@@ -49,7 +50,9 @@ cd frontend && node scripts/screenshots.mjs # all 9 screens -> reports/screensho
 | `python -m evaluation.module_b_study` | Nested lot-grouped CV model selection for Module B |
 | `python -m evaluation.module_a_dev_study` | Module A decision-statistic selection on development seeds |
 | `python ml_engine/run_screening.py [--fn-cost 20 --fp-cost 1 --report-train]` | Screen all labelled lots out-of-fold, persist predictions, save the model artifact |
-| `python scripts/inspectors.py add ISRO-412 --name "A. Rao"` | Add an inspector (asks for a PIN); also `list`, `set-pin`, `disable`, `enable`. The first account turns sign-in on |
+| `python scripts/inspectors.py add ISRO-412 --name "A. Rao"` | Add an inspector (asks for a PIN); also `list`, `set-pin`, `set-role`, `disable`, `enable`. The first account turns sign-in on and is a lead; add `--role LEAD` for more leads |
+| `python scripts/watch_folder.py FOLDER` | Upload the CSV files a test system writes into a folder: `LOT-7.csv` is a new lot, `LOT-7_168h.csv` its later readings |
+| `python ml_engine/run_screening.py --learn-from-decisions` | Retrain with the uploaded lots that were accepted or rejected added to the training data |
 | `python -m evaluation.score --predictions p.csv --truth t.csv` | Score predictions against separately held ground truth |
 | `python -m app.artifacts save --train-file F` / `load models/latest.pkl [--install]` | Portable model bundle (.pkl; checksum, restricted unpickling, self-test). Bundles live in `models/` (host bind mount, survives `docker compose down -v`); API `POST /api/v1/model/export`, `POST /model/import`, `GET /model/artifacts`; reference bundle `examples/artifacts/reference.pkl` |
 
@@ -129,14 +132,49 @@ justification (`ml_engine/explain.py`, `GET /api/v1/components/{id}/explain`).
    `python -m evaluation.score --predictions preds.csv --truth truth.csv`.
 Example files: `python scripts/make_judge_files.py` writes `examples/judge/{train,test,truth}.csv`.
 
-**QA workflow.** Every disposition requires an inspector ID and a written justification
-(`POST /api/v1/reviews/{id}/action`) and is written to the audit log (`GET /api/v1/audit`).
+**QA workflow.** The 24 h screen decides where to look first. It does not release parts:
+1. *At 24 h* an inspector decides on the flagged parts, each with a written reason (`POST /api/v1/reviews/{id}/action`).
+   Clearing a part the model rejects, or one that failed its 168 h check, takes two different inspectors.
+2. *The rest stay in burn-in.* Their 168 h readings are added to the stored lot (`POST /api/v1/lots/{id}/readings`; a stored
+   value is never overwritten) and judged by the fixed rule LFR-1, not by the model.
+3. *The lot* is accepted, held or rejected (`POST /api/v1/lots/{id}/decision`). Accepting is refused while a flagged part is
+   undecided, a signature or re-test is outstanding, a part has no measured 168 h readings or failed the check, or more than
+   `LOT_PDA_PERCENT` of the parts were rejected. **The default of 5% is only a starting value; use the limit of your own
+   procurement specification.** An accepted or rejected lot is closed until a lead puts it on hold.
+
+A lot uploaded by mistake can be deleted as long as nobody has decided anything on it. The deletion stays in the audit log.
+
+**Audit log.** Entries can only be added: the database refuses to change or delete them, and each one carries the hash of
+the one before. `GET /api/v1/audit/verify` recomputes the chain, and the printed report shows its last hash. A database
+administrator could still switch the protection off and rewrite the log, but its last hash would then differ from the
+one on every report printed before.
+
+**What it is worth** (Proof screen, `GET /api/v1/metrics/operating`). Computed from the held-out results: what happens to
+100 parts from 24 h to release, what is caught if there is time to look only at the worst 5, 10, 20 or 30 parts per lot, and for which
+cost ratios screening beats checking every part.
+
+**Model health** (`GET /api/v1/metrics/health`) warns when new lots look unlike the training data, when the share of flagged
+parts or the hits of the 90% range move, or when inspectors often overrule the model.
+
+**Alerts.** With `ALERT_WEBHOOK_URL` set, a JSON message is posted when a new lot has parts to reject or parts fail their
+168 h check.
 
 **Inspector sign-in.** A fresh install is open: the ID is typed and marked as not checked. Once an
 administrator adds the first inspector with `scripts/inspectors.py`, recording a decision, adding a lot,
-training in judge mode and loading a model all need a badge and PIN; reading stays open. PINs are stored
+training in judge mode and loading a model all need a badge and PIN; reading stays open unless `ACCESS_MODE=locked`. PINs are stored
 as scrypt hashes and session tokens as SHA-256. Five wrong PINs lock the badge for a minute, and sessions end after
-`SESSION_HOURS`. The report and its CSV show which decisions were made while signed in.
+`SESSION_HOURS`. There are two roles: an inspector decides on parts and adds lots; a lead also decides on whole lots, deletes a
+mistaken lot, trains and loads models. The report and its CSV show which decisions were made while signed in.
+
+**Locked-down stack.** `docker-compose.secure.yml` serves the app and API over HTTPS on port 8443, requires a sign-in for
+everything, and does not publish the database or API ports. It uses its own containers and volumes, so it can run beside the open stack:
+
+```bash
+sh scripts/make_dev_cert.sh                  # a self-signed certificate for a trial; use your own for real work
+# set SECURE_POSTGRES_PASSWORD in .env first
+docker compose -f docker-compose.yml -f docker-compose.secure.yml up --build -d --wait
+docker exec -it burnin_secure_backend python scripts/inspectors.py add ISRO-412 --name "A. Rao"
+```
 
 ---
 
@@ -154,16 +192,25 @@ tests/          pytest suite (isolated test database)
 
 ## Known limitations
 
-- Data is synthetic. In the generator, `LATE_DRIFT` parts are indistinguishable from normal parts
+- **It has never seen real burn-in data, and no working inspector has tried it.** Every number comes from simulated parts.
+  [docs/PILOT.md](docs/PILOT.md) describes the trial that would settle both.
+- In the generator, `LATE_DRIFT` parts are indistinguishable from normal parts
   at 24h by construction, so no 0h/24h method can reliably catch them. Their held-out catch rate is
   reported separately in the evaluation report.
+- A PASS at 24 h is not a release: about 1 passed part in 27 is defective on held-out lots. The 168 h check stops nearly all
+  of them, but the rule that judges it suits the simulated drift well, so expect less from real parts.
+- 20 : 1 is an assumption about cost, and it sits at the edge of the range where screening at 24 h pays off (see the Proof screen).
+- Only leakage current, IDDQ and propagation delay are supported. More measurements need a schema change, a new model and
+  data to train it on.
+- Learning from decisions has a bias: inspectors look harder at flagged parts, so a defect that both the model and the 168 h
+  check missed is learned as good.
 - Precision is low at the default 20 : 1 cost: on held-out lots more than a third of the normal parts are flagged,
   about a fifth of the defects are missed, and the total cost is only moderately below flagging every part (all in the
   evaluation report). A lower false-alarm rate can be had only by missing more defects, and the other way round.
 - The default dataset has 40 lots. The chosen thresholds, Module B's k in particular, still vary between folds
   (listed per fold in the report).
 - Lots of fewer than 10 parts are screened, but with a warning: a median and MAD over so few parts say little.
-- Sign-in protects writing, not reading, and the API speaks plain HTTP. Run it on a trusted network, or put a
-  TLS proxy in front of it.
+- The default stack is meant for one machine or a demo: plain HTTP, open reading. Use `docker-compose.secure.yml` anywhere else.
+  Encryption of the stored data is left to the host's disk.
 - Module B forecasts for parts far outside the training range (e.g. extreme early drift) can
   overshoot. The conformal interval widens for such parts.

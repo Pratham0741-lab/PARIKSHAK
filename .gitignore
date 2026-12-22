@@ -60,3 +60,6 @@ reports/*.csv
 # portable model bundles (ml_engine/artifacts.py); examples/artifacts/reference.pkl is committed
 /models/*.pkl
 /models/.tmp_*
+
+# TLS certificate and key for docker-compose.secure.yml
+/certs/

@@ -18,6 +18,7 @@ from backend.app.core.auth import (
     sign_in_required,
     token_digest,
 )
+from backend.app.core.config import settings
 from backend.app.core.database import get_async_db
 from backend.app.models import AuditEvent, InspectorAccount, InspectorSession
 
@@ -27,10 +28,12 @@ router = APIRouter(prefix="/auth", tags=["Sign-in"])
 class InspectorOut(BaseModel):
     badge_id: str
     name: str
+    role: str
 
 
 class AuthStatus(BaseModel):
     sign_in_required: bool = Field(..., description="True once an inspector account exists: writes then need a session")
+    locked: bool = Field(False, description="True with ACCESS_MODE=locked: reading needs a session too")
     inspector: Optional[InspectorOut] = None
 
 
@@ -48,8 +51,8 @@ class LoginResponse(BaseModel):
 @router.get("/status", response_model=AuthStatus, summary="Is sign-in required, and who is signed in")
 async def auth_status(inspector: Optional[InspectorAccount] = Depends(current_inspector),
                       db: AsyncSession = Depends(get_async_db)) -> AuthStatus:
-    who = InspectorOut(badge_id=inspector.badge_id, name=inspector.name) if inspector else None
-    return AuthStatus(sign_in_required=await sign_in_required(db), inspector=who)
+    who = InspectorOut(badge_id=inspector.badge_id, name=inspector.name, role=inspector.role) if inspector else None
+    return AuthStatus(sign_in_required=await sign_in_required(db), locked=settings.ACCESS_MODE == "locked", inspector=who)
 
 
 @router.post("/login", response_model=LoginResponse, summary="Sign in with badge and PIN")
@@ -57,7 +60,7 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_async_db)) -> 
     account = await authenticate(db, req.badge_id, req.pin)
     if account is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="the badge or the PIN is wrong")
-    who = InspectorOut(badge_id=account.badge_id, name=account.name)
+    who = InspectorOut(badge_id=account.badge_id, name=account.name, role=account.role)
     token, session = new_session(account.badge_id)
     expires = session.expires_at
     await db.execute(delete(InspectorSession).where(InspectorSession.expires_at <= func.now()))

@@ -100,6 +100,7 @@ export const PartDetailScreen: React.FC = () => {
         <div>
           <h1 className="headline">{name} {part.insufficientData ? 'has a missing reading.' : verdict ? `${HEADLINE[verdict]}.` : 'has no verdict.'}</h1>
           {part.statusSource === 'inspector' && <div className="mt-3 flex items-center gap-2 text-lg text-muted">Inspector {part.inspector} decided: <StatusPill status={part.status} /></div>}
+          {part.firstSignature && <p className="mt-3 text-lg text-review" data-testid="first-signature">{part.firstSignature} signed the release. It counts once a second inspector signs too.</p>}
         </div>
         <div className="flex items-center gap-2">
           <Button aria-label="Previous part" title="Previous part (K)" className="!px-2.5" onClick={() => navigatePart('prev')}><ChevronLeft size={18} /></Button>

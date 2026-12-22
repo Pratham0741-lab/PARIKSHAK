@@ -27,6 +27,10 @@ const lots = await api('/lots');
 const firstLot = lots[0];
 const metrics = await api('/metrics/benchmark');
 const judgeModel = (await api('/judge/model')).model;
+const operating = await api('/metrics/operating');
+const lotState = await api(`/lots/${firstLot.id}/decision`);
+const auditCheck = await api('/audit/verify');
+const int = x => Math.round(x).toLocaleString('en-US');
 // T7: the permanent data-source tag expected for the active (first) lot, from its stored provenance.
 const sd = firstLot.source_detail ?? {};
 const expectedTag = sd.kind === 'SYNTHETIC' ? `SYNTHETIC seed=${sd.seed} generator=${sd.generator}`
@@ -37,7 +41,10 @@ const expectedTag = sd.kind === 'SYNTHETIC' ? `SYNTHETIC seed=${sd.seed} generat
 const expected = {
   overview: [`Lot ${firstLot.lot_number}`, `${firstLot.reject_count} of ${firstLot.total_components ?? firstLot.pass_count + firstLot.review_count + firstLot.reject_count} parts`, `${firstLot.pass_count}`, `${firstLot.review_count}`],
   lot: [firstLot.lot_number, `${firstLot.module_a_flag_count}`, `${firstLot.module_b_flag_count}`],
-  model: [pct(metrics.recall), pct(metrics.precision), Math.round(metrics.weighted_cost).toLocaleString('en-US')],
+  model: [pct(metrics.recall), pct(metrics.precision), int(metrics.weighted_cost),
+    `${int(operating.process.released_defective)} defective of ${int(operating.process.released)} released`,
+    ...operating.budget.map(b => `${b.k} parts of a lot`), ...operating.cost_range.map(c => `${c.ratio} to 1`)],
+  reports: [...(lotState.decision ? [] : lotState.state.blockers.map(b => b.text)), auditCheck.head_hash],
   judge: judgeModel ? [`Trained on ${judgeModel.file}, ${judgeModel.n_parts} parts, ${judgeModel.n_lots} lots`] : ['Train'],
 };
 

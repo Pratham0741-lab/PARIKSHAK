@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useStore } from '../store/useStore';
 import { INTERVALS, PARAMS, PARAM_LABEL, PARAM_UNIT, Param, lotParam } from '../data/types';
 import { EmptyState, Lead, More, Segmented, int, pct } from '../components/ui/primitives';
+import { DeleteLot } from '../components/ui/DeleteLot';
 import { outsideFraction, ROBUST_Z_CUT, robust, valuesAt } from '../lib/lotStats';
 import { sig } from '../lib/heat';
 import { PARAM_WORD } from '../lib/plain';
@@ -55,6 +56,7 @@ export const LotAnalysisScreen: React.FC = () => {
           </div>
           <p className="mt-4 text-sm text-muted">Only a what-if. It changes no verdict.</p>
         </More>
+        {activeLot.source === 'CSV_INGEST' && <More title="Delete this lot" hint="uploaded by mistake" testId="delete-lot"><DeleteLot /></More>}
       </div>
     </div>
   );

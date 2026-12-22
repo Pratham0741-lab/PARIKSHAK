@@ -7,7 +7,7 @@ import { InspectorField } from './InspectorField';
 import { Button } from './primitives';
 
 const OPTIONS: { status: PartStatus; label: string; hint: string; cls: string }[] = [
-  { status: 'Accept', label: 'Pass', hint: 'Release the part', cls: 'text-pass' },
+  { status: 'Accept', label: 'Pass', hint: 'Clear the flag. The part still has to pass its 168 h check.', cls: 'text-pass' },
   { status: 'Review', label: 'Review', hint: 'Hold and test again', cls: 'text-review' },
   { status: 'Reject', label: 'Reject', hint: 'Take it out of the lot', cls: 'text-reject' },
 ];
@@ -15,7 +15,7 @@ const OPTIONS: { status: PartStatus; label: string; hint: string; cls: string }[
 /** Every disposition change (single, bulk or keyboard) goes through this drawer: a mandatory written comment and
  * the inspector ID; the backend writes the audit log. */
 export const DecisionDrawer: React.FC = () => {
-  const { decisionDialog, closeDecisionDialog, submitDecision, parts, auth, mode } = useStore();
+  const { decisionDialog, closeDecisionDialog, submitDecision, parts, predictions, lotState, auth, mode } = useStore();
   const [status, setStatus] = useState<PartStatus>(decisionDialog.status);
   const [comment, setComment] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -30,6 +30,9 @@ export const DecisionDrawer: React.FC = () => {
   }, [decisionDialog.open, decisionDialog.status]);
 
   const serials = decisionDialog.partIds.map(id => parts.find(p => p.id === id)?.partId ?? id);
+  // Clearing a part the model rejected, or one that failed its 168 h check, takes two signed-in inspectors.
+  const strict = new Set([...parts.filter(p => predictions[p.partId]?.verdict === 'REJECT').map(p => p.id), ...(lotState?.finalFailures ?? []).map(f => f.id)]);
+  const nStrict = auth.inspector ? decisionDialog.partIds.filter(id => strict.has(id)).length : 0;
   const tooShort = comment.trim().length < MIN_COMMENT_LENGTH;
 
   const onSubmit = async () => {
@@ -69,6 +72,8 @@ export const DecisionDrawer: React.FC = () => {
               ))}
             </div>
           </fieldset>
+          {status === 'Accept' && nStrict > 0 && <p className="rounded-md bg-review-bg px-4 py-3 text-review" data-testid="two-signatures">
+            {serials.length === 1 ? 'Clearing this part takes two inspectors.' : `Clearing ${nStrict} of these takes two inspectors.`} Yours counts once another one signs too.</p>}
           <InspectorField />
           <label className="font-semibold">Reason <span className="font-normal text-muted">(at least {MIN_COMMENT_LENGTH} characters)</span>
             <textarea autoFocus value={comment} onChange={e => setComment(e.target.value)} rows={5} data-testid="decision-comment"

@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store/useStore';
-import { PARAMS, PARAM_LABEL, Param } from '../data/types';
+import { ModelHealth, PARAMS, PARAM_LABEL, Param } from '../data/types';
 import { ModelReport, ScoreBlock, getModelReport, lastModelReport } from '../data/modelApi';
-import { BarRow, Button, EmptyState, ErrorState, Lead, LoadingState, More, Segmented, fmt, int, pct } from '../components/ui/primitives';
+import { BarRow, Button, EmptyState, ErrorState, Lead, LoadingState, More, Segmented, fmt, int, pct, plural } from '../components/ui/primitives';
 import { LineChart, ScatterPlot } from '../components/ui/charts';
 import { HundredDots } from '../components/ui/HundredDots';
 import { ProofTabs } from '../components/ui/ProofTabs';
 import { BundleInfo, judgeApi } from '../data/judgeApi';
-import { DEFAULT_API_URL } from '../data/api';
+import { apiFetch } from '../data/auth';
 import { sig } from '../lib/heat';
 
 /** Recomputes every visible metric and lot count from the raw rows on the server and compares. */
@@ -18,7 +18,7 @@ const Recompute: React.FC = () => {
   const run = async () => {
     setBusy(true);
     try {
-      const http = await fetch(`${DEFAULT_API_URL}/debug/recompute`);
+      const http = await apiFetch('/debug/recompute');
       if (!http.ok) throw new Error(`Recompute failed with HTTP ${http.status}`);
       const r = await http.json();
       const b = r.benchmark;
@@ -63,19 +63,30 @@ const TRAIN_ROWS: [string, (b: ScoreBlock) => string][] = [
   ['168 h leakage error (RMSE, µA)', b => fmt(b.regression?.leakage_current_ua?.model.rmse, 3)],
 ];
 
+const lotNames = (s: ModelHealth['signs'][number]) => (s.lots ?? []).slice(0, 4).map(l => l.lot_number).join(', ') + ((s.lots?.length ?? 0) > 4 ? ' and more' : '');
+function healthText(s: ModelHealth['signs'][number]): string {
+  if (s.code === 'READINGS') return s.ok ? `The readings of all ${plural(s.n, 'uploaded lot')} look like the lots it learned from.` : `${plural(s.count ?? 0, 'lot')} of ${int(s.n)} read outside the range it learned from: ${lotNames(s)}.`;
+  if (s.code === 'FLAGS') return s.ok ? 'It flags a usual share of parts.' : `It flags an unusual share of parts in ${lotNames(s)}.`;
+  if (s.code === 'INTERVALS') return `${pct(s.share, 0)} of ${int(s.n)} measured 168 h values fell inside the forecast range. The target is ${pct(s.target, 0)}.`;
+  return `Inspectors cleared ${pct(s.share, 0)} of ${int(s.n)} flagged parts. In testing, ${pct(typeof s.expected === 'number' ? s.expected : null, 0)} of flags were false.`;
+}
+
 /** The evidence: how the screening does on lots it was never trained on. */
 export const ModelScreen: React.FC = () => {
-  const { metrics, costCurves, loadMetrics, mode, config, lots } = useStore();
+  const { metrics, costCurves, loadMetrics, operating: op, loadOperating, api, mode, config, lots } = useStore();
   const [report, setReport] = useState<ModelReport | null>(lastModelReport);
   const [err, setErr] = useState<string | null>(null);
   const [fn, setFn] = useState<number | null>(null);
   const [fp, setFp] = useState<number | null>(null);
   const [fiParam, setFiParam] = useState<Param>('leakage_current_ua');
   const [bundles, setBundles] = useState<BundleInfo[] | null>(null);
+  const [health, setHealth] = useState<ModelHealth | null>(null);
 
   useEffect(() => {
     if (mode === 'offline') return;
     loadMetrics();
+    loadOperating();
+    api.getModelHealth().then(setHealth).catch(() => setHealth(null));
     getModelReport().then(setReport).catch(e => setErr(String(e)));
     judgeApi.listBundles().then(setBundles).catch(() => setBundles([]));
   }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -108,8 +119,8 @@ export const ModelScreen: React.FC = () => {
   return (
     <div className="wrap pb-14" data-testid="model-performance">
       <ProofTabs />
-      <Lead className="!pt-6" title={`Catches ${pct(m.recall, 0)} of defective parts at hour 24.`}>
-        Tested on {split ? `${int(split.n_lots)} ${simulated ? 'simulated ' : ''}lots, ${int(split.n_parts)} parts` : `${int(bad + good)} parts`}, each scored by a model that never saw its lot. The cost of catching them: good parts get flagged too.
+      <Lead className="!pt-6" title={op ? `Catches ${pct(m.recall, 0)} of defective parts at hour 24, ${pct(op.process.recall168h, 0)} by hour 168.` : `Catches ${pct(m.recall, 0)} of defective parts at hour 24.`}>
+        Tested on {split ? `${int(split.n_lots)} ${simulated ? 'simulated ' : ''}lots, ${int(split.n_parts)} parts` : `${int(bad + good)} parts`}, each scored by a model that never saw its lot. {op ? 'A part that passes at 24 hours is not released: it stays in burn-in and has a second check at 168.' : 'The cost of catching them: good parts get flagged too.'}
       </Lead>
 
       <div className="grid gap-x-16 gap-y-10 lg:grid-cols-2" data-testid="decision-bars">
@@ -127,6 +138,28 @@ export const ModelScreen: React.FC = () => {
       </div>
 
       <div className="mt-12">
+        {op && <More title="What happens to every part" hint={`${int(op.process.releasedDefective)} defective of ${int(op.process.released)} released`} testId="process">
+          <ol className="max-w-[820px]">
+            {([['Hour 24, the model', `${int(op.process.flagged24h)} of ${int(op.nParts)} parts flagged for an inspector`, `${int(op.process.caught24h)} of ${int(op.nDefective)} defective parts are among them, 144 hours early.`],
+              ['Hour 168, a fixed rule', `${int(op.process.caught168h + op.process.falseAlarms168h)} of the ${int(op.process.passed24h)} that passed are stopped`, `${int(op.process.caught168h)} of these are defective. They looked normal at 24 hours, so no early check could have found them all.`],
+              ['Release', `${int(op.process.released)} parts go out`, `${int(op.process.releasedDefective)} of them defective: 1 in ${int(op.process.released / Math.max(1, op.process.releasedDefective))}.`]] as const).map(([when, what, note]) => (
+              <li key={when} className="grid gap-x-8 border-b border-line py-4 md:grid-cols-[200px_1fr]"><span className="font-semibold">{when}</span><span><span className="text-lg">{what}</span><span className="block text-muted">{note}</span></span></li>))}
+          </ol>
+          <p className="mt-3 max-w-[75ch] text-sm text-muted">This assumes the inspector is right about every flagged part. {simulated && 'The defects are simulated and the rule suits them well, so expect less on real lots.'}</p>
+        </More>}
+        {op && <More title="If there is no time for every flag" hint={`${op.flaggedPerLot} of ${int(op.nParts / op.nLots)} per lot`} testId="review-budget">
+          <table className="w-full max-w-[720px]">
+            <thead><tr className="border-b border-ink text-right text-sm text-muted [&>th]:py-2 [&>th]:font-semibold"><th className="text-left">Check only the worst</th><th>Truly defective</th><th>Share of all defects found</th></tr></thead>
+            <tbody>{op.budget.map(b => <tr key={b.k} className="border-b border-line text-right tabular-nums [&>td]:py-2"><td className="text-left font-semibold">{b.k} parts of a lot</td><td>{pct(b.precision, 0)}</td><td>{pct(b.recall, 0)}</td></tr>)}</tbody>
+          </table>
+          <p className="mt-3 text-sm text-muted">The review list opens with the worst 10.</p>
+        </More>}
+        <More title="Is the model still up to date?" hint={health == null || health.status === 'NO_DATA' ? 'no uploaded lots to compare yet' : health.status === 'OK' ? 'yes' : 'check it'} testId="model-health">
+          {health == null || health.signs.length === 0 ? <p className="max-w-[70ch] text-muted">Once lots are uploaded, this compares them with the lots the model learned from: their readings, how many parts it flags, how often its forecasts hold and how often inspectors overrule it.</p> : (
+            <ul className="max-w-[820px]">{health.signs.map(s => <li key={s.code} className="flex gap-4 border-b border-line py-3"><span className={`w-14 shrink-0 font-semibold ${s.ok ? 'text-pass' : 'text-reject'}`}>{s.ok ? 'Fine' : 'Check'}</span><span>{healthText(s)}</span></li>)}</ul>)}
+          {health?.status === 'CHECK' && <p className="mt-4 max-w-[75ch]">Verdicts on these lots deserve less trust. Retrain with <code>run_screening.py --learn-from-decisions</code> once some lots have been accepted or rejected.</p>}
+          {health?.ageDays != null && <p className="mt-3 text-sm text-muted">The model in use was trained {health.ageDays === 0 ? 'today' : `${plural(health.ageDays, 'day')} ago`}.</p>}
+        </More>
         <More title="Every forecast against what happened" hint={`${int(pairs.points.length)} parts`} testId="pred-vs-actual">
           {pairs.points.length === 0 ? <EmptyState title="No forecasts to compare" /> :
             <ScatterPlot height={380} points={pairs.points} xLabel="forecast at 24 h for 168 h (µA)" yLabel="measured at 168 h (µA)" />}
@@ -147,6 +180,17 @@ export const ModelScreen: React.FC = () => {
               hLines={[{ y: flagAll, label: 'flag every part', color: 'var(--reject)' }]} /></div>;
           })()}
           <p className="mt-4 text-sm text-muted">The thresholds stay as trained; only the price of a mistake changes.</p>
+          {op && <div className="mt-8" data-testid="cost-range">
+            <h3 className="font-semibold">And if the model were retrained for another price?</h3>
+            <p className="mt-1 max-w-[75ch] text-muted">{op.worthUsingUpTo != null
+              ? `Nobody has measured the real price. The 24-hour screen saves work while a missed defect costs up to ${op.worthUsingUpTo} times a false flag. Above that, checking every part is as cheap.`
+              : 'At no price does the 24-hour screen beat checking every part.'}</p>
+            <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[560px] max-w-[820px]">
+              <thead><tr className="border-b border-ink text-right text-sm text-muted [&>th]:py-2 [&>th]:pl-4 [&>th]:font-semibold"><th className="!pl-0 text-left">Missed defect to false flag</th><th>Parts flagged</th><th>Caught at 24 h</th><th>Caught by 168 h</th><th>Saved</th></tr></thead>
+              <tbody>{op.costRange.map(c => <tr key={c.ratio} className={`border-b border-line text-right tabular-nums [&>td]:py-2 ${c.current ? 'bg-wash font-semibold' : ''}`}><td className="text-left">{c.ratio} to 1{c.current && ', in use'}</td><td>{pct(c.flaggedShare, 0)}</td><td>{pct(c.recall, 0)}</td><td>{pct(c.recall168h, 0)}</td><td>{c.saving > 0 ? pct(c.saving, 0) : 'nothing'}</td></tr>)}</tbody>
+            </table></div>
+            <p className="mt-3 text-sm text-muted">Saved: compared with flagging every part or none, whichever is cheaper.</p>
+          </div>}
         </More>
         <More title="What the forecast looks at" testId="feature-importance">
           {(fi[fiParam] ?? []).length === 0 ? <EmptyState title="No feature importance" reason="The model file is not available." /> : <div className="max-w-[820px]">

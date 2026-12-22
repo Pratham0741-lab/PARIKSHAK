@@ -4,9 +4,9 @@ Loads environment variables from .env using Pydantic Settings.
 """
 
 from functools import lru_cache
-from typing import Optional
+from typing import Literal, Optional
 
-from pydantic import computed_field
+from pydantic import Field, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,6 +24,15 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     # An inspector signs in again after this many hours (backend/app/core/auth.py).
     SESSION_HOURS: float = 12.0
+
+    # "open": reading needs no sign-in; writing needs one as soon as an inspector account exists.
+    # "locked": reading and writing always need one (docker-compose.secure.yml).
+    ACCESS_MODE: Literal["open", "locked"] = "open"
+    # Lot decision: a lot cannot be accepted when more than this percentage of its parts is rejected.
+    # This is a site setting, not a quoted standard: set it to the limit in your own procurement specification.
+    LOT_PDA_PERCENT: float = Field(5.0, ge=0, le=100)
+    # Optional: POST a short JSON message here when a lot is screened with rejects or fails its 168 h check.
+    ALERT_WEBHOOK_URL: Optional[str] = None
 
     # PostgreSQL configuration
     POSTGRES_HOST: str = "localhost"

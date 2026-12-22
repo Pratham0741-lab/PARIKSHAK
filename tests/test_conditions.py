@@ -13,7 +13,7 @@ from sqlalchemy import delete
 
 from backend.app.core.database import SessionLocal
 from backend.app.main import app
-from backend.app.models import AuditEvent, Lot
+from backend.app.models import Lot
 from data_engine.generator import BurnInSyntheticGenerator
 from ml_engine.conditions import T_REF_C, arrhenius_factor, resolve_conditions
 from ml_engine.features import build_early_features
@@ -93,6 +93,5 @@ async def test_ingest_stores_conditions_and_flags_assumed(client):
     finally:
         with SessionLocal() as s:
             for i in ids:
-                s.execute(delete(AuditEvent).where(AuditEvent.lot_id == uuid.UUID(i)))
                 s.execute(delete(Lot).where(Lot.id == uuid.UUID(i)))
             s.commit()

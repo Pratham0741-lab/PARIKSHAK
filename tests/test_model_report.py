@@ -11,7 +11,7 @@ from sqlalchemy import delete
 
 from backend.app.core.database import SessionLocal
 from backend.app.main import app
-from backend.app.models import AuditEvent, Lot
+from backend.app.models import Lot
 
 
 @pytest_asyncio.fixture
@@ -51,6 +51,5 @@ async def test_lot_flag_counts_and_optional_supplier(client):
         assert lot["supplier"] == "Acme Test Co"
     finally:
         with SessionLocal() as s:
-            s.execute(delete(AuditEvent).where(AuditEvent.lot_id == uuid.UUID(lot_id)))
             s.execute(delete(Lot).where(Lot.id == uuid.UUID(lot_id)))
             s.commit()

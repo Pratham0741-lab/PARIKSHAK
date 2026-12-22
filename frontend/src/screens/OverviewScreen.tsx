@@ -6,7 +6,7 @@ import { PARAM_UNIT, lotLimit, lotParam } from '../data/types';
 import { reasonFromVerdict } from '../data/api';
 import { Button, EmptyState, Lead, StatusPill, int, plural } from '../components/ui/primitives';
 import { LotField } from '../components/ui/LotField';
-import { anomalyScore } from '../lib/exportCsv';
+import { severity } from '../lib/exportCsv';
 import { shortId, sig } from '../lib/heat';
 import { PARAM_WORD, reasons } from '../lib/plain';
 
@@ -39,7 +39,7 @@ export const OverviewScreen: React.FC = () => {
 
   const worst = useMemo(() => parts
     .filter(p => ['REJECT', 'REVIEW'].includes(predictions[p.partId]?.verdict ?? ''))
-    .sort((a, b) => (anomalyScore(predictions[b.partId]) ?? -1) - (anomalyScore(predictions[a.partId]) ?? -1))
+    .sort((a, b) => (severity(predictions[b.partId]) ?? -1) - (severity(predictions[a.partId]) ?? -1))
     .slice(0, TOP_N), [parts, predictions]);
   useEffect(() => { worst.forEach(p => loadExplanation(p.partId)); }, [worst, loadExplanation]);
 

@@ -13,7 +13,7 @@ from sqlalchemy import delete, select, update
 from backend.app.core.auth import MAX_FAILED_ATTEMPTS, hash_pin, token_digest, verify_pin
 from backend.app.core.database import SessionLocal
 from backend.app.main import app
-from backend.app.models import AuditEvent, Component, InspectorAccount, InspectorReview, InspectorSession
+from backend.app.models import Component, InspectorAccount, InspectorReview, InspectorSession
 from scripts import inspectors
 
 BADGE, PIN = "ISRO-TEST-7", "orbit-2417"
@@ -42,7 +42,6 @@ def part():
     yield cid
     with SessionLocal() as s:
         s.execute(delete(InspectorReview).where(InspectorReview.component_id == cid))
-        s.execute(delete(AuditEvent).where(AuditEvent.component_id == cid))
         s.commit()
 
 
@@ -65,7 +64,8 @@ def test_pin_hash_is_salted_and_verifies():
 @pytest.mark.asyncio
 async def test_open_mode_stores_the_typed_id_as_unverified(client, part):
     async with client:
-        assert (await client.get("/api/v1/auth/status")).json() == {"sign_in_required": False, "inspector": None}
+        assert (await client.get("/api/v1/auth/status")).json() == {
+            "sign_in_required": False, "locked": False, "inspector": None}
         assert (await client.post(f"/api/v1/reviews/{part}/action", json=_decision())).status_code == 422
         r = await client.post(f"/api/v1/reviews/{part}/action", json=_decision(inspector_id="TYPED-1"))
     assert r.status_code == 201
@@ -94,7 +94,8 @@ async def test_every_write_needs_a_session_once_an_account_exists(client, accoun
 async def test_decision_carries_the_signed_in_badge_not_the_typed_one(client, account, part):
     async with client:
         login = await _login(client)
-        assert login.status_code == 200 and login.json()["inspector"] == {"badge_id": BADGE, "name": "Test Inspector"}
+        assert login.status_code == 200 and login.json()["inspector"] == {
+            "badge_id": BADGE, "name": "Test Inspector", "role": "lead"}  # the first account is a lead
         auth = {"Authorization": f"Bearer {login.json()['token']}"}
         assert (await client.get("/api/v1/auth/status", headers=auth)).json()["inspector"]["badge_id"] == BADGE
         r = await client.post(f"/api/v1/reviews/{part}/action", json=_decision(inspector_id="SOMEONE-ELSE"), headers=auth)
@@ -141,3 +142,5 @@ async def test_disabling_an_account_ends_its_sessions(client, account, capsys):
         assert (await _login(client)).status_code == 401
     assert inspectors.main(["add", BADGE, "--name", "x"]) == 1  # exists already
     assert inspectors.main(["list"]) == 0 and "disabled" in capsys.readouterr().out
+    assert inspectors.main(["set-role", BADGE, "inspector"]) == 0
+    assert inspectors.main(["list"]) == 0 and "\tinspector\t" in capsys.readouterr().out

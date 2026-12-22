@@ -422,9 +422,29 @@ On these files judge mode does **not** beat flagging every part. At 20:1 cost, w
 - CI in `.github/workflows/ci.yml`, a demo script in `docs/DEMO.md`. The evaluation runs its folds in parallel; the
   numbers are byte-identical to a sequential run, and the Linux container reproduces the ones made on Windows.
 
+## Closing the product gaps (2026-12-22)
+A product review listed 17 weaknesses. What changed:
+
+| Gap | Now |
+|---|---|
+| "Pass" at 24 h was treated as the end | Passed parts stay in burn-in and must pass the fixed rule LFR-1 on measured 168 h readings. On the held-out lots (simulated), 2,339 parts pass at 24 h and 88 of them are defective; the check stops 83 of those and 5 good parts |
+| No decision on the lot | Accept, hold or reject, refused while anything is open (`services/lot_review.py`); a limit on the share of rejected parts, 5% by default, which is a setting and not taken from a standard |
+| 42 of 100 parts to look at | Review opens on the worst ten; Proof shows what the worst 5, 10, 20 or 30 per lot contain (38%, 56%, 67% and 73% of the defects) |
+| Value rested on a guessed cost | Proof shows the result for cost ratios from 1 to 50. Screening beats checking every part up to 20 : 1, the default, and not beyond |
+| Audit log could be altered | Append-only in the database, hash-chained, checked by `GET /audit/verify`, last hash on the printed report |
+| One role, one signature | Inspector and lead; clearing a rejected or failed part takes two people |
+| Open reading, no encryption | `docker-compose.secure.yml`: HTTPS, sign-in for everything, database and API ports not published |
+| A mistaken lot could not be removed | A lead can delete it while nothing is decided on it; the deletion is logged |
+| No learning, no warning | `run_screening.py --learn-from-decisions`; `/metrics/health` compares new lots with the training data |
+| Upload by hand only | `scripts/watch_folder.py` uploads a test system's files; webhook alerts |
+
+Not closed, because they need people or data from outside: real burn-in data, real inspectors, and measurements other than
+the three supported ones. `docs/PILOT.md` is the plan for the first two.
+
 ## Still open
 - Latent parts with no 24h signal cannot be caught from 0h/24h readings, by construction of the data.
 - Held-out precision is low at the 20:1 cost ratio (see the evaluation report). The data is synthetic throughout.
-- Sign-in covers writing only; reading is open and the API has no TLS of its own.
+- The default stack is open for reading and speaks plain HTTP; the locked-down one is separate.
+- A database administrator can switch off the audit protection. Rewriting the log then shows only against a printed hash.
 - A REJECT is a screening result, not proof: about a third of rejected parts in the held-out lots are truly defective
   (164 of 496). The screens say "looks wrong for its lot", not that a part is bad.

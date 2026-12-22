@@ -18,7 +18,8 @@ If you want to show signed decisions, add an inspector first (you choose the PIN
 docker compose exec burnin_backend python scripts/inspectors.py add ISRO-412 --name "Your Name"
 ```
 
-From then on, recording a decision or adding a lot asks for the badge and PIN. With no account, the ID is typed and not checked.
+From then on, recording a decision or adding a lot asks for the badge and PIN. The first inspector is a lead, who may also
+decide on whole lots. With no account, the ID is typed and not checked.
 
 ## The story
 
@@ -30,6 +31,7 @@ From then on, recording a decision or adding a lot asks for the badge and PIN. W
 | 2:00 | **Part** | Open **Show the maths** | "Every flag can be traced: how far from the lot, how fast it moves, which readings drove the forecast." |
 | 2:30 | **Review** | Press **Decide**, choose, write a reason | "The model proposes, the inspector decides. The reason goes to the audit log, under a badge that was checked." |
 | 3:15 | **Proof** | Show the held-out result | "These are lots the model never trained on. A missed defect costs 20 false alarms, and the thresholds minimise that cost." |
+| 3:40 | **Report** | Point at what still blocks the lot | "Nothing ships on a 24-hour guess. The lot can only be accepted when every flag is decided and every part has passed its 168-hour check." |
 | 4:00 | **Proof → Test it on your file** | Train on `examples/judge/train.csv`, predict `test.csv`, score with `truth.csv` | "Give us your own file. It says itself when a file is too small to learn from." |
 
 ## Questions they will ask
@@ -40,8 +42,19 @@ screen and the picture changes with it. At 1 : 1 the model would flag far fewer 
 **Is every red part really bad?** No. On our test lots about one rejected part in three is truly defective, against one in ten
 of all parts. Red means "look here first". The inspector decides.
 
-**What can it not catch?** Parts that start drifting only after 24 hours. Their first two readings look like any other
-part's, so no method that sees only 0 h and 24 h can find them. The evaluation report lists them separately.
+**What can it not catch?** At 24 hours, parts that start drifting later. Their first two readings look like any other
+part's, so no method that sees only 0 h and 24 h can find them. That is why passed parts stay in burn-in and are checked
+again at 168 hours before the lot can be accepted.
+
+**So what do you save?** The time spent finding suspects. The worst parts are pulled out six days early, and an inspector
+short of time starts with the worst ten. Proof shows how many defects that finds. It does not shorten burn-in for the
+parts that pass.
+
+**Is 20 to 1 the right cost?** It is our assumption. Proof shows for which costs screening is worth it and for which it is
+cheaper to check every part.
+
+**Can someone change the record afterwards?** Not through the app, and the database refuses it. Every entry carries the hash
+of the one before, and the printed report shows the last one.
 
 **Is the data real?** No. It is synthetic, from a seeded physics-based generator (Arrhenius temperature dependence,
 power-law drift, measurement noise). Judge mode exists so that you can try real data.

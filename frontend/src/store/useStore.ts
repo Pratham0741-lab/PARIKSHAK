@@ -4,12 +4,12 @@
  */
 
 import { create } from 'zustand';
-import { ApiError, Costs, createApi, initialMode, ParikshakApi, persistMode } from '../data/api';
-import { AuthState, OPEN, getAuthState, signIn, signOut } from '../data/auth';
+import { Costs, createApi, initialMode, ParikshakApi, persistMode } from '../data/api';
+import { AuthState, OPEN, getAuthState, setSessionEndHandler, signIn, signOut } from '../data/auth';
 import { DEFAULT_OFFLINE_SETTINGS, OfflineDemoApi, OfflineDemoSettings } from '../data/offlineDemo';
 import {
-  ApiMode, AuditEvent, BenchmarkMetrics, CostCurve, Explanation, IngestOptions, IngestResult, Lot, Part, PartStatus, Prediction,
-  SystemConfig, lotParam,
+  ApiMode, AuditEvent, BenchmarkMetrics, CostCurve, Explanation, IngestOptions, IngestResult, Lot, LotOutcome, LotState, Operating, Part, PartStatus,
+  Prediction, ReadingsAdded, SystemConfig, lotParam,
 } from '../data/types';
 
 export const MIN_COMMENT_LENGTH = 5; // same rule as the backend (ReviewActionRequest.inspector_notes)
@@ -43,6 +43,10 @@ interface ParikshakStore {
   auditEvents: AuditEvent[];
   metrics: BenchmarkMetrics | null;
   costCurves: { A: CostCurve | null; B: CostCurve | null };
+  /** What the screen is worth, measured on labelled lots (Proof and Review use it). */
+  operating: Operating | null;
+  /** What still blocks accepting the active lot. Loaded by the Report screen. */
+  lotState: LotState | null;
   inspector: string;
   /** Is sign-in required by the server, and who is signed in. */
   auth: AuthState;
@@ -68,6 +72,11 @@ interface ParikshakStore {
   submitDecision: (status: PartStatus, comment: string, partIds: string[]) => Promise<void>;
   loadExplanation: (partId: string) => Promise<void>;
   loadMetrics: (costs?: Costs) => Promise<void>;
+  loadOperating: () => Promise<void>;
+  loadLotState: () => Promise<void>;
+  decideLot: (outcome: LotOutcome, notes: string) => Promise<void>;
+  addReadings: (csv: string, filename: string) => Promise<ReadingsAdded>;
+  deleteLot: (typedLotNumber: string, reason: string) => Promise<void>;
   setMode: (mode: ApiMode) => Promise<void>;
   updateOfflineSettings: (s: Partial<OfflineDemoSettings>) => Promise<void>;
   setInspector: (name: string) => void;
@@ -79,10 +88,21 @@ interface ParikshakStore {
   setDevModalOpen: (open: boolean) => void;
 }
 
+/** The badge a write is recorded under: the signed-in one, else the typed one. */
+function badgeOrThrow(auth: AuthState, typed: string, what: string): string {
+  if (auth.required && !auth.inspector) throw new Error(`Sign in before ${what}.`);
+  const badge = (auth.inspector?.badge_id ?? typed).trim();
+  if (badge.length < 2) throw new Error(`Enter your inspector ID before ${what}.`);
+  return badge;
+}
+
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+let lotRequest = 0; // the newest lot asked for: an older, slower answer must not replace it
 
 export const useStore = create<ParikshakStore>((set, get) => {
   const mode = initialMode();
+  setSessionEndHandler(() => { get().refreshAuth(); });
   return {
     mode,
     api: createApi(mode),
@@ -97,6 +117,8 @@ export const useStore = create<ParikshakStore>((set, get) => {
     auditEvents: [],
     metrics: null,
     costCurves: { A: null, B: null },
+    operating: null,
+    lotState: null,
     inspector: initialInspector(),
     auth: OPEN,
     offlineSettings: DEFAULT_OFFLINE_SETTINGS,
@@ -110,6 +132,7 @@ export const useStore = create<ParikshakStore>((set, get) => {
       set({ isLoading: true, error: null });
       const { api } = get();
       await get().refreshAuth();
+      if (get().auth.locked && !get().auth.inspector) return set({ isLoading: false }); // the shell shows the sign-in page
       try {
         const [config, lots] = await Promise.all([api.getConfig(), api.getLots()]);
         set({ config, lots });
@@ -126,16 +149,18 @@ export const useStore = create<ParikshakStore>((set, get) => {
       const { api, lots } = get();
       const lot = lots.find(l => l.id === lotId) ?? null;
       if (!lot) return;
+      const request = ++lotRequest;
       try {
         const [{ parts, predictions }, auditEvents] = await Promise.all([api.getParts(lotId, lotParam(lot)), api.getAuditLog(lotId)]);
+        if (request !== lotRequest) return; // another lot was chosen meanwhile
         const current = get().selectedPartId;
         const selected = parts.find(p => p.partId === current) ?? parts.find(p => p.isFlagged) ?? parts[0];
         set({
-          activeLot: lot, parts, predictions, auditEvents, explanations: {},
+          activeLot: lot, parts, predictions, auditEvents, explanations: {}, lotState: get().activeLot?.id === lot.id ? get().lotState : null,
           selectedPartId: selected ? selected.partId : null, selectedPartIds: new Set(), error: null,
         });
       } catch (e) {
-        set({ error: `Could not load lot ${lot.lotNumber}: ${errorText(e)}` });
+        if (request === lotRequest) set({ error: `Could not load lot ${lot.lotNumber}: ${errorText(e)}` });
       }
     },
 
@@ -170,17 +195,19 @@ export const useStore = create<ParikshakStore>((set, get) => {
     submitDecision: async (status, comment, partIds) => {
       const { api, activeLot, auth } = get();
       if (!activeLot) return;
-      const inspector = auth.inspector?.badge_id ?? get().inspector;
       if (comment.trim().length < MIN_COMMENT_LENGTH) throw new Error(`A comment of at least ${MIN_COMMENT_LENGTH} characters is required.`);
-      if (auth.required && !auth.inspector) throw new Error('Sign in before recording a decision.');
-      if (inspector.trim().length < 2) throw new Error('Enter your inspector ID before recording a decision.');
+      const inspector = badgeOrThrow(auth, get().inspector, 'recording a decision');
+      let saved = 0;
       try {
         for (const id of partIds) {
-          await api.submitDecision({ partId: id, lotId: activeLot.id, newStatus: status, comment: comment.trim(), inspector: inspector.trim() });
+          await api.submitDecision({ partId: id, lotId: activeLot.id, newStatus: status, comment: comment.trim(), inspector });
+          saved += 1;
         }
       } catch (e) {
-        if (e instanceof ApiError && e.status === 401) await get().refreshAuth(); // the session ended: show the sign-in form
-        throw e;
+        if (saved === 0) throw e;
+        await get().setActiveLot(activeLot.id); // show what was saved before the refusal
+        set({ decisionDialog: { ...get().decisionDialog, partIds: partIds.slice(saved) } });
+        throw new Error(`${saved} saved, ${partIds.length - saved} not: ${errorText(e)}`);
       }
       set({ decisionDialog: { ...get().decisionDialog, open: false }, selectedPartIds: new Set() });
       await get().setActiveLot(activeLot.id); // re-read statuses and the audit log from the source of truth
@@ -207,10 +234,53 @@ export const useStore = create<ParikshakStore>((set, get) => {
       }
     },
 
+    loadOperating: async () => {
+      if (get().operating) return;
+      const operating = await get().api.getOperating().catch(() => null); // an extra: the screens work without it
+      set({ operating });
+    },
+
+    loadLotState: async () => {
+      const { api, activeLot } = get();
+      if (!activeLot) return;
+      try {
+        const lotState = await api.getLotState(activeLot.id);
+        if (get().activeLot?.id === activeLot.id) set({ lotState });
+      } catch (e) {
+        set({ error: `Could not check lot ${activeLot.lotNumber}: ${errorText(e)}` });
+      }
+    },
+
+    decideLot: async (outcome, notes) => {
+      const { api, activeLot, auth, inspector } = get();
+      if (!activeLot) return;
+      if (notes.trim().length < MIN_COMMENT_LENGTH) throw new Error(`A reason of at least ${MIN_COMMENT_LENGTH} characters is required.`);
+      const lotState = await api.decideLot(activeLot.id, outcome, notes.trim(), badgeOrThrow(auth, inspector, 'deciding on the lot'));
+      set({ lotState });
+      await get().setActiveLot(activeLot.id);
+    },
+
+    addReadings: async (csv, filename) => {
+      const { api, activeLot, auth, inspector } = get();
+      if (!activeLot) throw new Error('No lot loaded.');
+      if (auth.required && !auth.inspector) throw new Error('Sign in before adding readings.');
+      const added = await api.addReadings(activeLot.id, csv, filename, inspector || 'QA Inspector');
+      await get().setActiveLot(activeLot.id);
+      return added;
+    },
+
+    deleteLot: async (typedLotNumber, reason) => {
+      const { api, activeLot, auth, inspector } = get();
+      if (!activeLot) return;
+      await api.deleteLot(activeLot.id, typedLotNumber.trim(), reason.trim(), badgeOrThrow(auth, inspector, 'deleting a lot'));
+      set({ activeLot: null, lotState: null });
+      await get().fetchInitialData();
+    },
+
     setMode: async (mode: ApiMode) => {
       persistMode(mode);
       const api = mode === 'offline' ? new OfflineDemoApi(get().offlineSettings) : createApi('http');
-      set({ mode, api, activeLot: null, lots: [], parts: [], predictions: {}, explanations: {}, metrics: null, costCurves: { A: null, B: null } });
+      set({ mode, api, activeLot: null, lots: [], parts: [], predictions: {}, explanations: {}, metrics: null, costCurves: { A: null, B: null }, operating: null, lotState: null });
       await get().fetchInitialData();
     },
 
@@ -242,10 +312,16 @@ export const useStore = create<ParikshakStore>((set, get) => {
         /* the data request that follows reports a missing backend */
       }
     },
-    signIn: async (badge, pin) => set({ auth: await signIn(badge, pin) }),
+    signIn: async (badge, pin) => {
+      const inspector = await signIn(badge, pin);
+      const { locked } = get().auth;
+      set({ auth: { required: true, locked, inspector } });
+      if (locked && get().lots.length === 0) await get().fetchInitialData();
+    },
     signOut: async () => {
       await signOut().catch(() => undefined);
       await get().refreshAuth();
+      if (get().auth.locked) set({ config: null, lots: [], activeLot: null, parts: [], predictions: {}, explanations: {}, auditEvents: [], metrics: null, operating: null, lotState: null });
     },
 
     ingestCsv: async (csv: string, lotNumber?: string, opts?: IngestOptions) => {

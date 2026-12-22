@@ -22,6 +22,8 @@ class InspectorAccount(Base):
     badge_id: Mapped[str] = mapped_column(String(64), primary_key=True, doc="Badge ID, upper case")
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     pin_hash: Mapped[str] = mapped_column(String(256), nullable=False, doc="scrypt$n$r$p$salt$hash (hex)")
+    role: Mapped[str] = mapped_column(String(16), nullable=False, default="inspector", server_default="inspector",
+                                      doc="inspector | lead (backend/app/core/auth.py)")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
